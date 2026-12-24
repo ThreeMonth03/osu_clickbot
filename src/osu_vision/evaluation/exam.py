@@ -34,9 +34,9 @@ from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
 from osu_vision.evaluation.game import Game
 from osu_vision.paths import BEATMAPS
-from osu_vision.perception.detector import load_network
 from osu_vision.perception.perception import FLASHLIGHT, Perception, Sight
 from osu_vision.perception.rhythm import Rhythm
+from osu_vision.perception.ring_network import load_eyes
 from osu_vision.play.performer import Performer
 from osu_vision.workers import worker_pool
 
@@ -68,6 +68,7 @@ class Rig:
     """How the policy is connected to the simulated game."""
 
     checkpoint: Path
+    rings: Path | None = None
     seed: int = 0
     seconds: float = 20.0
     fps: float = 120.0
@@ -291,9 +292,9 @@ def play(case: Case, rig: Rig) -> dict:
     torch.set_num_threads(1)
     rhythm = Rhythm(by_notes=rig.rhythm == "notes")
     flashlight = "FL" in split_mods(case.mods)
-    network = load_network(rig.checkpoint, rig.device)
+    eyes = load_eyes(rig.checkpoint, rig.rings, rig.device)
     tracking = FLASHLIGHT if flashlight else None
-    perception = Perception(network, rhythm, tracking)
+    perception = Perception(eyes, rhythm, tracking)
     pilot = Pilot(Controller(sweeps=flashlight))
     hands = _Hands()
     performer = Performer(hands)

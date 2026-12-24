@@ -1,0 +1,334 @@
+"""Train the network that lists the approach rings around a note.
+
+It learns from the clips and the recordings that the detector learns from,
+unrolled by the very code that live play uses. The same parts are held out.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass
+from functools import partial
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+from torch.nn import functional
+
+from osu_vision.datasets.labels import STRIDE
+from osu_vision.datasets.library import EXAM, TRAINING
+from osu_vision.frame import (
+    APPROACH,
+    HEAD,
+    HIDDEN,
+    OFFSET_X,
+    OFFSET_Y,
+    RING_GROWTH,
+    SIZE,
+    SIZE_UNIT_PX,
+)
+from osu_vision.perception.detector import Shape
+from osu_vision.perception.ring_network import (
+    LINES,
+    RingNetwork,
+    save_rings,
+)
+from osu_vision.perception.rings import (
+    ANGLES,
+    EDGE,
+    RADII,
+    RING,
+    bin_at,
+    listed,
+    unroll,
+)
+from osu_vision.training import checkpoint
+from osu_vision.training.detector import (
+    HELD_OUT_CHUNKS,
+    HELD_OUT_SEED,
+    Arrays,
+    distract,
+    real_frames,
+    render_chunk,
+    write_report,
+)
+from osu_vision.training.loop import (
+    Batch,
+    Learner,
+    Pace,
+    StopRequest,
+    batch_of,
+    checkpoint_path,
+    in_order,
+    resume,
+    run,
+)
+from osu_vision.workers import worker_pool
+
+# Notes of a stack lie a tenth of a radius apart. A ring counts as centred
+# here up to the first distance, and as another note's from the second on.
+HERE, ELSEWHERE = (0.15, 1.5), (0.28, 3.0)  # In radii, but at least pixels.
+FAINT = 0.92  # An approach from which on a ring is too faint to demand.
+LINE_WIDTH = 0.9  # Of the target, in bins.
+CLOSE = 2.0  # A ring read this many bins off still counts as found.
+# How far off the detector is: mostly little, at times more, and in size.
+AIM_ERRORS_PX, POOR_SHARE, SIZE_ERROR = (1.2, 0.3), 0.25, 0.04
+BESIDE_SHARE, BESIDE_PX = 0.35, (2.5, 14.0)  # Places next to a note.
+REAL_PASSES = 2  # Each with other cursors and places.
+_BINS = np.arange(RADII)
+
+
+@dataclass(frozen=True)
+class Settings:
+    chunks: int = 5000
+    chunk: int = 256  # Clips drawn together by one worker.
+    batches: int = 3  # Per chunk; the number of notes varies.
+    real_per_chunk: int = 240  # Recorded notes.
+    workers: int = 18
+    learning_rate: float = 3e-3
+    device: str = "cuda"
+
+
+@dataclass(frozen=True)
+class Note:
+    x: float
+    y: float
+    approach: float
+    radius: float
+
+
+def notes_of(target: np.ndarray) -> list[Note]:
+    """The labelled notes with an approach ring, from the detector's maps."""
+    notes = []
+    for row, column in np.argwhere(target[HEAD] == 1):
+        cell = target[:, row, column].astype(np.float64)
+        if cell[HIDDEN]:
+            continue
+        x, y = column + cell[OFFSET_X], row + cell[OFFSET_Y]
+        radius = cell[SIZE] * SIZE_UNIT_PX
+        notes.append(Note(x * STRIDE, y * STRIDE, cell[APPROACH], radius))
+    return notes
+
+
+def _line(place: float) -> np.ndarray:
+    return np.exp(-((_BINS - place) ** 2) / (2 * LINE_WIDTH**2))
+
+
+def answer(
+    place, notes: list[Note], assumed: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """The lines around a place, and where in the picture they count.
+
+    `assumed` is the note radius that the picture was unrolled with. It is
+    never quite right, and the lines stand where that puts them.
+    """
+    wanted = np.zeros((LINES, RADII), np.float32)
+    weight = np.ones((LINES, RADII), np.float32)
+    weight[EDGE] = 0
+    for note in notes:
+        away = np.hypot(note.x - place[0], note.y - place[1])
+        here, elsewhere = (
+            max(share * note.radius, pixels)
+            for share, pixels in (HERE, ELSEWHERE)
+        )
+        if away > elsewhere:
+            continue
+        size = note.radius / assumed
+        ring = bin_at(size * (1 + RING_GROWTH * note.approach))
+        if away > here or note.approach > FAINT:
+            weight[RING, np.abs(_BINS - ring) < 3] = 0
+        else:
+            wanted[RING] = np.maximum(wanted[RING], _line(ring))
+            wanted[EDGE] = _line(bin_at(size))
+            weight[EDGE] = 1
+    weight[wanted > 0.05] = 1
+    return wanted, weight
+
+
+def places_of(notes: list[Note], rng: np.random.Generator) -> np.ndarray:
+    """Where the detector would ask, and some places where no note is."""
+    centres = np.array([(note.x, note.y) for note in notes])
+    error = np.where(rng.random(len(centres)) < POOR_SHARE, *AIM_ERRORS_PX)
+    asked = centres + rng.normal(0, 1, centres.shape) * error[:, None]
+    beside = centres[rng.random(len(centres)) < BESIDE_SHARE]
+    turn = rng.uniform(0, 2 * np.pi, len(beside))
+    away = rng.uniform(*BESIDE_PX, len(beside))
+    direction = np.column_stack([np.cos(turn), np.sin(turn)])
+    return np.concatenate([asked, beside + away[:, None] * direction])
+
+
+def examples(pixels, targets, rng: np.random.Generator) -> Arrays:
+    """Unrolled pictures, wanted answers and weights for some clips."""
+    # With HD, or in a break, there may be no ring in any of them.
+    pictures = [np.empty((0, ANGLES, RADII, pixels.shape[3]), np.uint8)]
+    wanted, weights = [], []
+    for clip, target in zip(pixels, targets, strict=True):
+        notes = notes_of(target)
+        if not notes:
+            continue
+        places = places_of(notes, rng)
+        error = np.clip(rng.normal(0, SIZE_ERROR), -0.12, 0.12)
+        assumed = notes[0].radius * (1 + error)
+        pictures.append(unroll(clip, places, assumed))
+        for place in places:
+            truth, weight = answer(place, notes, assumed)
+            wanted.append(truth)
+            weights.append(weight)
+    count = len(wanted), LINES, RADII
+    return (
+        np.concatenate(pictures),
+        np.array(wanted, np.float32).reshape(count),
+        np.array(weights, np.float32).reshape(count),
+    )
+
+
+def render_examples(job: tuple[str, int, int]) -> Arrays:
+    pixels, target, _ = render_chunk(job)
+    return examples(pixels, target, np.random.default_rng((11, job[2])))
+
+
+def _recorded(job: tuple[np.ndarray, np.ndarray, int]) -> Arrays:
+    pixels, target, seed = job
+    cv2.setNumThreads(1)
+    rng = np.random.default_rng((12, seed))
+    pixels = pixels.copy()
+    distract(pixels, rng)
+    return examples(pixels, target, rng)
+
+
+def recorded_examples(pool, waiting_most: int) -> Arrays:
+    """Every recorded frame that training may read, unrolled beforehand."""
+    pixels, target, _ = real_frames(Shape())
+    jobs = (
+        (pixels[start : start + 256], target[start : start + 256], start + n)
+        for n in range(REAL_PASSES)
+        for start in range(0, len(pixels), 256)
+    )
+    parts = in_order(pool, _recorded, jobs, waiting_most)
+    pictures, wanted, weight = map(np.concatenate, zip(*parts, strict=True))
+    return pictures, wanted, weight
+
+
+def ring_loss(odds, wanted, weight):
+    """Cross-entropy that cares most about what is still wrong."""
+    error = functional.binary_cross_entropy_with_logits(
+        odds, wanted, reduction="none"
+    )
+    wrong = (wanted - odds.sigmoid()).abs().detach()
+    return (weight * wrong * error).sum() / len(odds)
+
+
+def mistakes(odds, wanted, weight) -> tuple[int, int, int]:
+    """Count the rings, those not listed, and those listed but not there."""
+    centres = np.nonzero(wanted > np.exp(-0.5 / (2 * LINE_WIDTH**2)))[0]
+    found = [bin_at(radius) for radius, _ in listed(odds)]
+    # Next to each other, two bins may both be a ring's highest.
+    rings = [c for c in centres if c - 1 not in centres]
+    missed = sum(all(abs(f - c) > CLOSE for f in found) for c in rings)
+    invented = sum(
+        weight[round(f)] == 1 and wanted[round(f)] < 0.1 for f in found
+    )
+    return len(rings), missed, invented
+
+
+class Trainer(Learner):
+    """The learner of the ring network."""
+
+    def __init__(self, settings: Settings):
+        torch.manual_seed(7)
+        kept = asdict(settings)
+        for name in ("workers", "device"):
+            del kept[name]
+        super().__init__(
+            RingNetwork().to(settings.device),
+            ring_loss,
+            settings.chunks * settings.batches,
+            settings.learning_rate,
+            kept,
+        )
+
+    def trained(self) -> RingNetwork:
+        network = RingNetwork()
+        network.load_state_dict(self.average.module.state_dict())
+        return network
+
+    def examine(self, arrays: Arrays) -> dict:
+        """The loss, and shares of all rings, on clips never trained on."""
+        losses, counts = [], np.zeros(3)
+        for odds, wanted, weight in self.answers(arrays, 512):
+            losses.append(ring_loss(odds, wanted, weight).item())
+            rows = (
+                part[:, RING].cpu().numpy() for part in (odds, wanted, weight)
+            )
+            for row in zip(*rows, strict=True):
+                counts += mistakes(*row)
+        # Plain numbers: a checkpoint holds them, and loads nothing else.
+        rings, missed, invented = counts.tolist()
+        return {
+            "held_out": round(float(np.mean(losses)), 4),
+            "missed": round(missed / rings, 4),
+            "invented": round(invented / rings, 4),
+        }
+
+
+def mix(number: int, fresh: Arrays, real: Arrays, settings) -> list[Batch]:
+    """Add recorded notes and shuffle; the number seeds all randomness."""
+    rng = np.random.default_rng((6, number))
+    chosen = rng.choice(len(real[0]), settings.real_per_chunk, replace=False)
+    parts = [
+        np.concatenate([new, old[chosen]])
+        for new, old in zip(fresh, real, strict=True)
+    ]
+    order = rng.permutation(len(parts[0]))
+    return [
+        batch_of(*(part[index] for part in parts))
+        for index in np.array_split(order, settings.batches)
+    ]
+
+
+def batches_of(
+    trainer: Trainer, settings: Settings, chunks: Iterator[Arrays], real
+) -> Iterator[list[Batch]]:
+    for number, fresh in enumerate(chunks, trainer.done):
+        yield mix(number, fresh, real, settings)
+
+
+def train(output: Path, settings: Settings) -> bool:
+    """Train, or continue the interrupted run of the same name."""
+    path, stop = checkpoint_path(output), StopRequest()
+    trainer = Trainer(settings)
+    resume(trainer, path, settings.chunks)
+    with worker_pool(settings.workers) as pool:
+        real = recorded_examples(pool, settings.workers + 2)
+        unseen = pool.map(
+            render_examples,
+            [
+                (EXAM, settings.chunk, HELD_OUT_SEED + i)
+                for i in range(HELD_OUT_CHUNKS)
+            ],
+        )
+        jobs = (
+            (TRAINING, settings.chunk, 1000 + number)
+            for number in range(trainer.done, settings.chunks)
+        )
+        chunks = in_order(pool, render_examples, jobs, settings.workers + 2)
+        pictures, wanted, weight = map(
+            np.concatenate, zip(*unseen, strict=True)
+        )
+        finished = run(
+            trainer,
+            batches_of(trainer, settings, chunks, real),
+            partial(trainer.examine, (pictures, wanted, weight)),
+            Pace(settings.chunks),
+            lambda: checkpoint.save(path, trainer.state()),
+            lambda: stop.asked,
+        )
+        if not finished:
+            pool.shutdown(cancel_futures=True)
+            print(f"Stopped at chunk {trainer.done}; run again to continue")
+            return False
+    save_rings(output, trainer.trained())
+    write_report(output, "ring_reader", trainer)
+    checkpoint.remove(path)
+    return True

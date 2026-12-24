@@ -23,7 +23,7 @@ Windows 擷取視窗 → 288×224 畫面 → CNN 找物件 → 追蹤縮圈、�
 
 ### 做成一個資料夾，點兩下就能用
 
-不需要 WSL，也不需要另外安裝 Python。先把模型轉成 Windows 能跑的檔案：
+不需要 WSL，也不需要另外安裝 Python。先把兩個模型轉成 Windows 能跑的檔案：
 
 ```bash
 .venv/bin/python scripts/osu_lab.py export
@@ -82,6 +82,12 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 
 **中途可以隨時關機。** 進度每分鐘存一次，並保留前一份。再執行同一行指令就會接著練，結果和沒中斷一樣。訓練完會自動校準讀數，然後刪掉進度檔。RTX 2060 練完整一次約 105 分鐘。加上 `--from <模型>` 可以從現有模型接著改進，不必從頭練。
 
+第二個模型專門讀縮圈，疊在一起的圓圈才分得開。用一樣的資料，一樣可以隨時關機再續：
+
+```bash
+.venv/bin/python scripts/osu_lab.py train-rings --output artifacts/models/<名稱>.pt
+```
+
 練習譜由程式產生，涵蓋跳躍、連打、技術、疊圖、滑條與混合。新的 Auto 錄影要先標記：
 
 ```bash
@@ -95,6 +101,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 .venv/bin/python scripts/osu_lab.py evaluate exam --rhythm sound      # 加上聲音
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper library     # 模擬考：30 張沒練過的真實譜面
 .venv/bin/python scripts/osu_lab.py evaluate recordings               # 真實錄影
+.venv/bin/python scripts/osu_lab.py evaluate exam --no-rings          # 不用讀圈器，拿來比較
 ```
 
 模擬考會真的「玩」一場模擬遊戲：沒打到的圓圈會留在畫面上，按錯也會影響下一顆。預設一律用 OD10、HP10 判定，可用 `--od` 與 `--hp` 放寬。**它不是遊玩成績。**

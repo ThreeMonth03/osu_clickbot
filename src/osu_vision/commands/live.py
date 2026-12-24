@@ -9,7 +9,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from osu_vision.commands.options import add_port, check_bounds
-from osu_vision.paths import CAPTURED, DETECTOR, ROOT, RUNS, in_project
+from osu_vision.paths import (
+    CAPTURED,
+    DETECTOR,
+    RINGS,
+    ROOT,
+    RUNS,
+    in_project,
+)
 from osu_vision.transport.launcher import (
     ReceiverProcess,
     windows_command,
@@ -25,6 +32,7 @@ from osu_vision.transport.wsl import (
 def add_options(parser: argparse.ArgumentParser, transport: str, fps: int):
     """Add what every live session needs, with the defaults of this one."""
     parser.add_argument("--detector", default=in_project(DETECTOR))
+    parser.add_argument("--rings", default=in_project(RINGS))
     parser.add_argument(
         "--transport",
         choices=("localhost", "direct"),

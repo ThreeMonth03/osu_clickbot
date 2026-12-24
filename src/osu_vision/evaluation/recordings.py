@@ -16,20 +16,21 @@ from osu_vision.datasets.recordings import (
 )
 from osu_vision.evaluation.replay import Truth, replay, score
 from osu_vision.paths import CAPTURED
-from osu_vision.perception.detector import TorchNetwork, load_network
-from osu_vision.perception.perception import FLASHLIGHT, Perception
+from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
+from osu_vision.perception.ring_network import load_eyes
 from osu_vision.workers import worker_pool
 
-Job = tuple[Path, str, str, bool]  # Model, device, recording, hide cursor.
+# Both models, device, recording, hide cursor.
+Job = tuple[Path, Path | None, str, str, bool]
 
 
 @cache
-def _model(path: Path, device: str) -> TorchNetwork:
-    return load_network(path, device)
+def _eyes(detector: Path, rings: Path | None, device: str) -> Eyes:
+    return load_eyes(detector, rings, device)
 
 
 def _score(job: Job) -> dict:
-    path, device, name, hides = job
+    detector, rings, device, name, hides = job
     frames, times = load_recording(CAPTURED / name)
     first = int(len(frames) * TRAINED_SHARE.get(name, 0))
     frames, times = frames[first:], times[first:]
@@ -38,7 +39,7 @@ def _score(job: Job) -> dict:
     offset = alignment_offset(name)
     truth = Truth(KNOWN[name](), offset, times[0], times[-1])
     tracking = FLASHLIGHT if "FL" in mods_of(name) else None
-    perception = Perception(_model(path, device), tracking=tracking)
+    perception = Perception(_eyes(detector, rings, device), tracking=tracking)
     played = replay(perception, frames, times)
     return {
         "recording": name,
@@ -49,9 +50,16 @@ def _score(job: Job) -> dict:
 
 
 def score_recordings(
-    path: Path, device: str, workers: int, names: Iterable[str] = KNOWN
+    detector: Path,
+    rings: Path | None,
+    device: str,
+    workers: int,
+    names: Iterable[str] = KNOWN,
 ) -> Iterator[dict]:
     """Every recording, as captured and without the Auto cursor."""
-    jobs = [(path, device, *job) for job in product(names, (False, True))]
+    jobs = [
+        (detector, rings, device, *job)
+        for job in product(names, (False, True))
+    ]
     with worker_pool(workers) as pool:
         yield from pool.map(_score, jobs)

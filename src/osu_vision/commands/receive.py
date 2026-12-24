@@ -32,6 +32,7 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--detector", help="Object detector; without one, only echo"
     )
+    parser.add_argument("--rings", help="Reader of crowded approach rings")
     parser.add_argument(
         "--play",
         action="store_true",
@@ -59,16 +60,16 @@ def load(args) -> Policy:
     if args.play:
         import torch
 
-        from osu_vision.perception.detector import load_network
+        from osu_vision.perception.ring_network import load_eyes
         from osu_vision.play.brain import Brain, Setup
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        network = load_network(args.detector, device)
-        return Brain(network, Setup(args.flashlight, args.lead_ms), device)
+        eyes = load_eyes(args.detector, args.rings, device)
+        return Brain(eyes, Setup(args.flashlight, args.lead_ms), device)
     if args.detector:
         from osu_vision.transport.planner import Planner
 
-        return Planner(args.detector)
+        return Planner(args.detector, args.rings)
     return Echo()
 
 

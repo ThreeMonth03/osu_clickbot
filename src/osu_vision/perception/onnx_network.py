@@ -12,16 +12,17 @@ from pathlib import Path
 import numpy as np
 import onnxruntime  # pyright: ignore[reportMissingImports] - Windows only
 
+from osu_vision.perception.perception import Eyes
+
 THREADS = 8  # More make single frames later, not faster.
 # DirectML uses any graphics card, but is a separate build of the package.
 PROVIDERS = "DmlExecutionProvider", "CPUExecutionProvider"
 
 
-class OnnxNetwork:
+class _Session:
+    """Pictures as bytes, with the channels last, in; its answers out."""
+
     def __init__(self, path: Path):
-        facts = json.loads(path.with_suffix(".json").read_text())
-        self.lags_ms: tuple[float, ...] = tuple(facts["lags_ms"])
-        self.approach_bias = np.array(facts["approach_bias"])
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = THREADS
         present = onnxruntime.get_available_providers()
@@ -32,6 +33,21 @@ class OnnxNetwork:
         )
         self._input = self._session.get_inputs()[0].name
 
+    def __call__(self, pictures: np.ndarray) -> np.ndarray:
+        x = pictures.transpose(0, 3, 1, 2).astype(np.float32) / 255
+        return self._session.run(None, {self._input: x})[0]
+
+
+class OnnxNetwork:
+    def __init__(self, path: Path):
+        facts = json.loads(path.with_suffix(".json").read_text())
+        self.lags_ms: tuple[float, ...] = tuple(facts["lags_ms"])
+        self.approach_bias = np.array(facts["approach_bias"])
+        self._answer = _Session(path)
+
     def __call__(self, pixels: np.ndarray) -> np.ndarray:
-        x = pixels.transpose(2, 0, 1)[None].astype(np.float32) / 255
-        return self._session.run(None, {self._input: x})[0][0]
+        return self._answer(pixels[None])[0]
+
+
+def onnx_eyes(network: Path, rings: Path) -> Eyes:
+    return Eyes(OnnxNetwork(network), _Session(rings))

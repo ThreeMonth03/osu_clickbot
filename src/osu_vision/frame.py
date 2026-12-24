@@ -17,6 +17,9 @@ OFFSET_X, OFFSET_Y, APPROACH, IS_SLIDER, DOUBT, HIDDEN, SIZE = range(3, 10)
 CHANNELS = 10
 SIZE_UNIT_PX = 28.0  # SIZE is the note radius in this unit; CS0 is about 1.
 
+# An approach ring appears this many radii outside its note, plus one.
+RING_GROWTH = 2.84
+
 # Older frames a detector with memory sees next to the newest one. Rings shrink
 # visibly within the longest lag at AR0, and are still nearby at AR11.
 HISTORY_LAGS_MS = (0.0, 33.0, 83.0)

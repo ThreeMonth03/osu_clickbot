@@ -22,8 +22,9 @@ COMMANDS = {
     "charts": "Download the charts for training and the exam",
     "label": "WSL: label Auto recordings from their charts",
     "train": "WSL: train the object detector",
-    "export": "WSL: turn a detector into files for Windows",
-    "evaluate": "WSL: score the detector offline",
+    "train-rings": "WSL: train the network that reads approach rings",
+    "export": "WSL: turn the networks into files for Windows",
+    "evaluate": "WSL: score the networks offline",
 }
 
 

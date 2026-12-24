@@ -34,8 +34,8 @@ def main(arguments: list[str]) -> None:
         help="Also use the rhythm of the game's own sound",
     )
     args = live.parse(parser, arguments)
-    thinking = ["--detector", args.detector, "--play"]
-    thinking += ["--lead-ms", str(args.lead_ms)]
+    thinking = ["--detector", args.detector, "--rings", args.rings]
+    thinking += ["--play", "--lead-ms", str(args.lead_ms)]
     if args.flashlight:
         thinking.append("--flashlight")
     seeing = ["--play", *(["--sound"] if args.sound else [])]

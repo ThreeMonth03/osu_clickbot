@@ -3,7 +3,7 @@ import re
 import pytest
 
 from osu_vision.commands.pack import pack
-from osu_vision.paths import DETECTOR
+from osu_vision.paths import DETECTOR, RINGS
 
 
 @pytest.fixture
@@ -18,12 +18,14 @@ def parts(tmp_path):
         "packages/cv2/opencv_videoio_ffmpeg_64.dll",
         "models/any_name.onnx",
         "models/any_name.json",
+        "models/another.onnx",
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
     return (
         tmp_path / "models/any_name.onnx",
+        tmp_path / "models/another.onnx",
         tmp_path / "runtime",
         tmp_path / "packages",
     )
@@ -41,6 +43,7 @@ def test_the_folder_holds_all_that_a_double_click_needs(tmp_path, parts):
     models = tool / "app/artifacts/models"
     assert (models / DETECTOR.with_suffix(".onnx").name).is_file()
     assert (models / DETECTOR.with_suffix(".json").name).is_file()
+    assert (models / RINGS.with_suffix(".onnx").name).is_file()
     assert (tool / "app/src/osu_vision/commands/bot.py").is_file()
     packages = tool / "python/Lib/site-packages"
     assert {path.name for path in packages.iterdir()} == {"cv2", "numpy"}

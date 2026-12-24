@@ -1,0 +1,139 @@
+import numpy as np
+import torch
+
+from osu_vision.datasets.labels import Labels
+from osu_vision.frame import HEIGHT, WIDTH
+from osu_vision.perception.rings import (
+    ANGLES,
+    EDGE,
+    RADII,
+    RING,
+    bin_at,
+)
+from osu_vision.training import checkpoint
+from osu_vision.training.loop import Pace, batch_of, run
+from osu_vision.training.rings import (
+    Note,
+    Settings,
+    Trainer,
+    answer,
+    examples,
+    mistakes,
+    notes_of,
+    ring_loss,
+)
+
+SETTINGS = Settings(chunks=4, batches=2, device="cpu")
+
+
+def ring_bin(note, assumed=16.0):
+    size = note.radius * (1 + 2.84 * note.approach) / assumed
+    return round(bin_at(size))
+
+
+def test_notes_come_back_out_of_the_labels_even_from_a_stack():
+    labels = Labels(radius=16.0)
+    drawn = [(100.4, 80.2, 0.2), (101.9, 81.8, 0.4), (30.0, 40.0, 0.7)]
+    for x, y, approach in drawn:
+        labels.head((x, y), approach, False, False)
+    labels.head((200.0, 150.0), 0.5, False, True)  # HD: has no ring.
+    notes = notes_of(labels.target.astype(np.float16))
+    found = sorted((note.x, note.y, note.approach) for note in notes)
+    np.testing.assert_allclose(found, sorted(drawn), atol=0.02)
+    assert all(abs(note.radius - 16) < 0.05 for note in notes)
+
+
+def test_only_rings_centred_here_are_wanted():
+    here = Note(100, 80, 0.2, 16)
+    stacked = Note(101.6, 80, 0.4, 16)  # The next note of the same stack.
+    close = Note(103.5, 80, 0.6, 16)
+    beside = Note(110, 80, 0.8, 16)
+    notes = [here, stacked, close, beside]
+    wanted, weight = (part[RING] for part in answer((100, 80), notes, 16))
+    assert wanted[ring_bin(here)] > 0.8
+    assert wanted[ring_bin(stacked)] > 0.8
+    assert weight[ring_bin(close)] == 0  # Hard to say.
+    assert wanted[ring_bin(beside)] < 0.01
+    assert weight[ring_bin(beside)] == 1
+
+
+def test_lines_stand_where_a_wrong_size_puts_them():
+    """The network can only learn what the picture shows."""
+    note = Note(100, 80, 0.5, 16)
+    wanted, weight = answer((100, 80), [note], assumed=17)
+    assert wanted[RING].argmax() == ring_bin(note, assumed=17)
+    assert wanted[EDGE].argmax() == round(bin_at(16 / 17))
+    assert weight[EDGE].all()
+    beside, counts = answer((100, 92), [note], assumed=17)
+    assert not beside.any()
+    assert not counts[EDGE].any()  # No note here, so no size to learn.
+
+
+def test_clips_without_any_ring_give_no_examples():
+    labels = Labels(radius=16.0)
+    labels.head((100.0, 80.0), 0.5, False, True)  # HD.
+    pixels = np.zeros((2, HEIGHT, WIDTH, 9), np.uint8)
+    targets = [labels.target, Labels().target]
+    parts = examples(pixels, targets, np.random.default_rng(0))
+    assert [part.shape for part in parts] == [
+        (0, ANGLES, RADII, 9),
+        (0, 2, RADII),
+        (0, 2, RADII),
+    ]
+
+
+def test_mistakes_count_what_is_missing_and_what_is_made_up():
+    notes = [Note(0, 0, 0.3, 16), Note(0, 0, 0.6, 16)]
+    wanted, weight = (part[RING] for part in answer((0, 0), notes, 16))
+    odds = np.full(RADII, -8.0)
+    odds[ring_bin(notes[0])] = 4.0
+    odds[5] = 4.0
+    assert mistakes(odds, wanted, weight) == (2, 1, 1)
+    assert mistakes(np.where(wanted > 0.7, 4, -8), wanted, weight) == (2, 0, 0)
+
+
+def test_the_loss_prefers_the_right_ring():
+    wanted, weight = answer((0, 0), [Note(0, 0, 0.3, 16)], 16)
+    truth = torch.from_numpy(wanted)[None], torch.from_numpy(weight)[None]
+    right = torch.from_numpy(12 * wanted - 6)[None]
+    assert ring_loss(right, *truth) < ring_loss(right.roll(9), *truth) / 5
+
+
+def batches(first):
+    for number in range(first, SETTINGS.chunks):
+        rng = np.random.default_rng(number)
+        pixels = rng.integers(0, 256, (3, HEIGHT, WIDTH, 9), np.uint8)
+        labels = Labels(radius=16.0)
+        labels.head((100, 80), 0.4, False, False)
+        parts = examples(pixels, [labels.target] * 3, rng)
+        yield [batch_of(*parts)] * SETTINGS.batches
+
+
+def held_out():
+    wanted, weight = answer((0, 0), [Note(0, 0, 0.3, 16)], 16)
+    pictures = np.zeros((2, ANGLES, RADII, 9), np.uint8)
+    return pictures, np.stack([wanted] * 2), np.stack([weight] * 2)
+
+
+def learn(trainer, path=None, stop_after=None):
+    return run(
+        trainer,
+        batches(trainer.done),
+        examine=lambda: trainer.examine(held_out()),
+        pace=Pace(SETTINGS.chunks, report_every=1),
+        save=lambda: checkpoint.save(path, trainer.state()),
+        stopped=lambda: trainer.done == stop_after,
+    )
+
+
+def test_an_interrupted_run_ends_like_an_uninterrupted_one(tmp_path):
+    whole = Trainer(SETTINGS)
+    assert learn(whole)
+    path = tmp_path / "rings.ckpt"
+    assert not learn(Trainer(SETTINGS), path, stop_after=2)
+    resumed = Trainer(SETTINGS)
+    resumed.restore(checkpoint.load(path))
+    assert learn(resumed)
+    expected = whole.trained().state_dict()
+    for name, value in resumed.trained().state_dict().items():
+        assert torch.equal(value, expected[name]), name

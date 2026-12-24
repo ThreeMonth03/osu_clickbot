@@ -7,8 +7,9 @@ from pathlib import Path
 import torch
 
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.perception.detector import TASK, load_network
+from osu_vision.perception.detector import TASK
 from osu_vision.perception.perception import Perception
+from osu_vision.perception.ring_network import load_eyes
 from osu_vision.transport.protocol import Shot
 
 LATE_MS = 30.0  # A target this overdue is no longer worth planning.
@@ -19,11 +20,16 @@ class Planner:
 
     task = TASK
 
-    def __init__(self, checkpoint: str | Path, device: str | None = None):
+    def __init__(
+        self,
+        detector: str | Path,
+        rings: str | Path | None = None,
+        device: str | None = None,
+    ):
         self.device = device or (
             "cuda" if torch.cuda.is_available() else "cpu"
         )
-        self.perception = Perception(load_network(checkpoint, self.device))
+        self.perception = Perception(load_eyes(detector, rings, self.device))
 
     def predict(self, shot: Shot) -> dict:
         """Plan from one frame; positions are 0..1, times relative to it."""

@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from osu_vision.control.command import Schedule
 from osu_vision.control.controller import Controller, Timing
 from osu_vision.control.pilot import Outlook, Pilot
-from osu_vision.perception.perception import FLASHLIGHT, Perception
-from osu_vision.perception.reading import Network
+from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.play.script import write_schedule
 from osu_vision.transport.protocol import Shot
 
@@ -28,11 +27,11 @@ class Brain:
     task = "schedule"
 
     def __init__(
-        self, network: Network, setup: Setup | None = None, device: str = ""
+        self, eyes: Eyes, setup: Setup | None = None, device: str = ""
     ):
         setup, self.device = setup or Setup(), device
         self.perception = Perception(
-            network, tracking=FLASHLIGHT if setup.flashlight else None
+            eyes, tracking=FLASHLIGHT if setup.flashlight else None
         )
         self.pilot = Pilot(
             Controller(Timing(lead_ms=setup.lead_ms), sweeps=setup.flashlight),
