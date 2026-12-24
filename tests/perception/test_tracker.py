@@ -208,3 +208,12 @@ def test_a_remembered_note_is_dropped_when_the_light_shows_it_is_gone():
             heads.append(Detection(78, 80, 0.9, (1000 - now) / 1000))
         ready = tracker.update(now, heads)
     assert [round(track.x) for track in ready] == [86]
+
+
+def test_a_single_hidden_sighting_is_forgotten():
+    """It has no hit time, so nothing would ever call it overdue."""
+    tracker = HitTracker()
+    tracker.update(0.0, [Detection(80, 80, 0.9, 0.5, hidden=True)])
+    for now in np.arange(8, 1000, 8.0):
+        tracker.update(now, [])
+    assert tracker.tracks == []

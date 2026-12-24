@@ -139,7 +139,9 @@ class HitTracker:
     def _faded(self, track: Track, now_ms: float) -> bool:
         """Whether HD or FL explains that this note is out of sight."""
         limits = self.tracking
-        if not track.samples or now_ms > track.due_ms + limits.overdue_ms:
+        if track.hit_ms is None:  # Too few readings to know when it is due.
+            return False
+        if now_ms > track.due_ms + limits.overdue_ms:
             return False
         known = len(track.samples) >= (limits.remember_after or np.inf)
         known = known and not self._lit(track, now_ms)
