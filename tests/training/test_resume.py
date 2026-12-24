@@ -6,7 +6,8 @@ from osu_vision.datasets.labels import COLUMNS, ROWS
 from osu_vision.frame import CHANNELS, HEAD, HEIGHT, WIDTH
 from osu_vision.perception.detector import Shape
 from osu_vision.training import checkpoint
-from osu_vision.training.detector import Settings, Trainer, run
+from osu_vision.training.detector import Settings, Trainer, batches_of
+from osu_vision.training.loop import Pace, run
 
 SHAPE = Shape(history=True, widths=(4, 4, 4, 4, 4))
 SETTINGS = Settings(
@@ -29,9 +30,9 @@ def learn(trainer, path=None, stop_after=None):
     chunks = (arrays(n) for n in range(trainer.done, SETTINGS.chunks))
     return run(
         trainer,
-        chunks,
-        real=arrays(100),
-        held=arrays(200),
+        batches_of(trainer, chunks, real=arrays(100)),
+        examine=lambda: trainer.examine(arrays(200)),
+        pace=Pace(SETTINGS.chunks),
         save=lambda: checkpoint.save(path, trainer.state()),
         stopped=lambda: trainer.done == stop_after,
     )
