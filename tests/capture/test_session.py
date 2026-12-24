@@ -4,6 +4,7 @@ import pytest
 from osu_vision.capture.geometry import centred
 from osu_vision.capture.reader import LatestFrame
 from osu_vision.capture.session import Session
+from osu_vision.frame import HEIGHT, WIDTH
 
 
 class Window:
@@ -51,7 +52,7 @@ def test_session_reports_every_processed_frame():
     session.run(Pairs([0.001, 0.009, 0.018]), 0.2)
     result = session.result
     assert [shot.seq for shot in asker.asked] == [0, 1, 2]
-    assert asker.asked[0].frame.shape == (192, 256, 3)
+    assert asker.asked[0].frame.shape == (HEIGHT, WIDTH, 3)
     assert asker.asked[0].sounds["at_ns"].tolist() == [5]
     assert result.sounds == 3
     assert (result.frames, result.identical_pixel_frames) == (3, 2)

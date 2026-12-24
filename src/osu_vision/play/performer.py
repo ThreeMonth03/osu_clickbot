@@ -35,9 +35,12 @@ class Stage:
     def place(self, x: float, y: float) -> tuple[int, int]:
         """Turn frame pixels into a desktop pixel inside the playfield."""
         left, top, right, bottom = self.region
-        across = min(max(x / WIDTH, 0.0), 1.0) * (right - left - 1)
-        down = min(max(y / HEIGHT, 0.0), 1.0) * (bottom - top - 1)
-        return round(left + across), round(top + down)
+        across = left + (x + 0.5) * (right - left) / WIDTH - 0.5
+        down = top + (y + 0.5) * (bottom - top) / HEIGHT - 0.5
+        return (
+            round(min(max(across, left), right - 1)),
+            round(min(max(down, top), bottom - 1)),
+        )
 
 
 class Performer:

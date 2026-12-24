@@ -8,7 +8,7 @@ import numpy as np
 from osu_vision.datasets import drawing
 from osu_vision.frame import HEIGHT, WIDTH
 
-WORD_ROWS = 6, 8, 186, 190
+WORD_ROWS = 6, 8, 20, HEIGHT - 18, HEIGHT - 6, HEIGHT - 2
 
 
 class Interface:
@@ -17,7 +17,7 @@ class Interface:
     def __init__(self, rng: np.random.Generator):
         self._panel = None
         if rng.random() < 0.7:
-            self._panel = int(rng.integers(12, 40)), int(rng.integers(40, 70))
+            self._panel = int(rng.integers(0, 56)), int(rng.integers(20, 90))
         self._words = [
             (
                 "".join(
@@ -25,7 +25,10 @@ class Interface:
                         list("0123456789x%.abcdef"), rng.integers(2, 14)
                     )
                 ),
-                (int(rng.integers(-10, 230)), int(rng.choice(WORD_ROWS))),
+                (
+                    int(rng.integers(-10, WIDTH - 26)),
+                    int(rng.choice(WORD_ROWS)),
+                ),
                 int(rng.integers(120, 255)),
             )
             for _ in range(rng.integers(0, 4))
@@ -68,7 +71,7 @@ def render_menu(rng: np.random.Generator) -> np.ndarray:
     letters = list("0123456789SABx,.%abc ")
     for _ in range(rng.integers(1, 9)):
         words = "".join(rng.choice(letters, rng.integers(1, 16)))
-        origin = (rng.integers(-5, 230), rng.integers(8, HEIGHT))
+        origin = (rng.integers(-5, WIDTH - 26), rng.integers(8, HEIGHT))
         size = float(rng.choice([0.25, 0.3, 0.4, 0.7, 1.2]))
         drawing.text(image, words, origin, size, int(rng.integers(120, 256)))
     return image

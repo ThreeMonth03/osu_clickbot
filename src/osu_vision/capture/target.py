@@ -66,15 +66,12 @@ class Target:
 def find_target(
     pid: int | None = None,
     playfield: bool = True,
-    storyboard_shift: bool = False,
     size: tuple[int, int] | None = None,
 ) -> Target:
     """Locate the lab client; `size` replaces the crop by a centred box."""
     found_pid, hwnd, client = game_region(pid)
     display, _ = relative_region(client, displays())
-    region = (
-        playfield_region(client, storyboard_shift) if playfield else client
-    )
+    region = playfield_region(client) if playfield else client
     if size:
         region = centred(region, *size)
     _, output_region = relative_region(region, [display])

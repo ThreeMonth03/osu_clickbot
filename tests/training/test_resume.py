@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 import torch
 
-from osu_vision.frame import CHANNELS, HEAD
+from osu_vision.datasets.labels import COLUMNS, ROWS
+from osu_vision.frame import CHANNELS, HEAD, HEIGHT, WIDTH
 from osu_vision.perception.detector import Shape
 from osu_vision.training import checkpoint
 from osu_vision.training.detector import Settings, Trainer, run
@@ -15,12 +16,12 @@ SETTINGS = Settings(
 
 def arrays(seed, count=8):
     rng = np.random.default_rng(seed)
-    target = np.zeros((count, CHANNELS, 96, 128), np.float16)
+    target = np.zeros((count, CHANNELS, ROWS, COLUMNS), np.float16)
     target[:, HEAD, 20, 30] = 1
     return (
-        rng.integers(0, 256, (count, 192, 256, 9), np.uint8),
+        rng.integers(0, 256, (count, HEIGHT, WIDTH, 9), np.uint8),
         target,
-        np.ones((count, 3, 96, 128), np.uint8),
+        np.ones((count, 3, ROWS, COLUMNS), np.uint8),
     )
 
 

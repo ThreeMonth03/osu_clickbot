@@ -57,12 +57,7 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--playfield",
         action="store_true",
-        help="Crop the centred 512x384 playfield of the default layout",
-    )
-    parser.add_argument(
-        "--storyboard-shift",
-        action="store_true",
-        help="Legacy +8 osu px vertical offset, only if the layout uses it",
+        help="Crop the playfield of the default layout and its margin",
     )
     parser.add_argument(
         "--sound",
@@ -127,11 +122,10 @@ def observe(target: Target, args) -> tuple[Session, str | None]:
 def main(arguments: list[str]) -> None:
     args = parse(arguments)
     cv2.setNumThreads(1)
-    target = find_target(args.pid, args.playfield, args.storyboard_shift)
+    target = find_target(args.pid, args.playfield)
     geometry = {
         **target.as_dict(),
         "crop": "default_playfield" if args.playfield else "full_client",
-        "storyboard_shift": args.storyboard_shift,
     }
     if args.inspect:
         screens = [display.as_dict() for display in displays()]

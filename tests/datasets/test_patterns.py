@@ -5,7 +5,7 @@ from osu_vision.datasets.beatmap import CIRCLE, SLIDER, Chart, HitObject
 from osu_vision.datasets.clips import sample_clips
 from osu_vision.datasets.patterns import FAMILIES, HARD, practice_chart
 from osu_vision.datasets.stacking import stack_heights, stacked
-from osu_vision.frame import HEAD
+from osu_vision.frame import HEAD, HEIGHT, WIDTH
 
 
 def gaps(family):
@@ -67,7 +67,7 @@ def test_notes_far_apart_in_time_do_not_stack():
 
 def test_clips_join_three_frames_and_mostly_show_targets():
     clips = sample_clips([], 30, np.random.default_rng(1))
-    assert {clip.pixels.shape for clip in clips} == {(192, 256, 9)}
+    assert {clip.pixels.shape for clip in clips} == {(HEIGHT, WIDTH, 9)}
     with_targets = [(c.labels.target[HEAD] == 1).any() for c in clips]
     assert np.mean(with_targets) > 0.6
     moved = [

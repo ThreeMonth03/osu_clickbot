@@ -4,8 +4,12 @@ This module holds constants only. Live code imports it instead of the dataset
 package, which reads beatmaps.
 """
 
-WIDTH, HEIGHT = 256, 192
-OSU_PX_PER_PX = 2.0  # The default playfield is 512 osu! pixels wide.
+# The playfield fills 256x192 of it. Notes may lie on its very edge, so the
+# margin shows at least half of the largest ones.
+WIDTH, HEIGHT = 288, 224
+OSU_PX_PER_PX = 2.0
+# Positions count from the centre of the first pixel, as OpenCV does.
+CENTRE_X, CENTRE_Y = (WIDTH - 1) / 2, (HEIGHT - 1) / 2
 
 # Detector output: three heatmaps, then values that count at their peaks.
 HEAD, BALL, SPIN = range(3)

@@ -2,7 +2,11 @@
 
 from dataclasses import asdict, dataclass
 
+from osu_vision.frame import HEIGHT, OSU_PX_PER_PX, WIDTH
+
 Region = tuple[int, int, int, int]
+# The game draws the playfield this much below the middle of its window.
+PLAYFIELD_DROP_OSU_PX = 8
 
 
 @dataclass(frozen=True)
@@ -39,18 +43,19 @@ def relative_region(
     return display, (left - x, top - y, right - x, bottom - y)
 
 
-def playfield_region(client: Region, storyboard_shift=False) -> Region:
-    """Default lazer 80% fitted 4:3 playfield, without custom layouts."""
+def playfield_region(client: Region) -> Region:
+    """What the frame shows: lazer's default playfield and a margin."""
     left, top, right, bottom = client
     scale = min((right - left) / 640, (bottom - top) / 480)
-    cx, cy = (left + right) / 2, (top + bottom) / 2
-    if storyboard_shift:
-        cy += 8 * scale
+    cx = (left + right) / 2
+    cy = (top + bottom) / 2 + PLAYFIELD_DROP_OSU_PX * scale
+    across = WIDTH * OSU_PX_PER_PX / 2 * scale
+    down = HEIGHT * OSU_PX_PER_PX / 2 * scale
     return (
-        round(cx - 256 * scale),
-        round(cy - 192 * scale),
-        round(cx + 256 * scale),
-        round(cy + 192 * scale),
+        round(cx - across),
+        round(cy - down),
+        round(cx + across),
+        round(cy + down),
     )
 
 

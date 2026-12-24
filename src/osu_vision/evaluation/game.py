@@ -18,9 +18,9 @@ from osu_vision.datasets.interface import Interface
 from osu_vision.datasets.scene import Painter, Play, Timeline
 from osu_vision.datasets.style import OSU_CENTRE, Style
 from osu_vision.evaluation.health import Health
-from osu_vision.frame import HEIGHT, WIDTH
+from osu_vision.frame import CENTRE_X, CENTRE_Y
 
-CENTRE = np.array([WIDTH / 2, HEIGHT / 2])
+CENTRE = np.array([CENTRE_X, CENTRE_Y])
 GREAT, OK, MEH, MISS, WAITING = 300, 100, 50, 0, -1
 TOO_EARLY_MS = 400.0  # A press before this is ignored, not a miss.
 FOLLOW_RADII = 2.4

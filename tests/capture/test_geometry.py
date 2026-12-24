@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from osu_vision.capture.geometry import (
@@ -5,6 +6,8 @@ from osu_vision.capture.geometry import (
     playfield_region,
     relative_region,
 )
+from osu_vision.datasets.autolabel import to_pixels
+from osu_vision.play.performer import Stage
 
 
 def test_secondary_gpu_negative_desktop_origin():
@@ -26,7 +29,17 @@ def test_cross_monitor_window_is_rejected():
         relative_region((1600, 50, 2400, 850), screens)
 
 
-def test_fit_playfield_and_optional_storyboard_shift():
-    assert playfield_region((0, 0, 1920, 1080)) == (384, 108, 1536, 972)
-    assert playfield_region((0, 0, 1920, 1080), True) == (384, 126, 1536, 990)
-    assert playfield_region((0, 0, 600, 1000)) == (60, 320, 540, 680)
+def test_the_crop_shows_the_playfield_and_its_margin():
+    assert playfield_region((0, 0, 1920, 1080)) == (312, 54, 1608, 1062)
+    # Even the narrowest window shows the whole crop.
+    left, _, right, _ = playfield_region((0, 0, 600, 1000))
+    assert 0 <= left < right <= 600
+
+
+def test_the_corners_of_the_playfield_are_where_the_game_draws_them():
+    stage = Stage(playfield_region((0, 0, 1920, 1080)))
+    corners = to_pixels([(0, 0), (512, 384)])
+    # 2.25 desktop pixels per osu! pixel, 18 below the middle of the screen.
+    expected = [(384, 126), (1536, 990)]
+    for corner, (x, y) in zip(corners, expected, strict=True):
+        assert np.abs(np.subtract(stage.place(*corner), (x, y))).max() <= 1

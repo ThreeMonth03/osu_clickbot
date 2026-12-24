@@ -1,6 +1,7 @@
 import pytest
 
 from osu_vision.control.command import Command, Schedule
+from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.play.performer import Performer, Stage
 
 
@@ -73,9 +74,7 @@ def test_after_a_long_pause_old_presses_are_not_made_up_for(hands):
     assert hands.keys == []
 
 
-def test_the_stage_keeps_the_cursor_on_the_playfield():
-    stage = Stage((384, 108, 1537, 973))
-    assert stage.place(0, 0) == (384, 108)
-    assert stage.place(256, 192) == (1536, 972)
-    assert stage.place(128, 96) == (960, 540)
-    assert stage.place(-50, 900) == (384, 972)
+def test_the_stage_keeps_the_cursor_inside_the_picture():
+    stage = Stage((100, 50, 100 + 3 * WIDTH, 50 + 3 * HEIGHT))
+    assert stage.place(0, 0) == (101, 51)  # The middle of the first pixel.
+    assert stage.place(-50, 900) == (100, 50 + 3 * HEIGHT - 1)

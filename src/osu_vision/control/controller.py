@@ -16,12 +16,12 @@ import numpy as np
 
 from osu_vision.control.command import Command
 from osu_vision.control.motion import Motion, MotionLimits
-from osu_vision.frame import HEIGHT, WIDTH
+from osu_vision.frame import CENTRE_X, CENTRE_Y
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.reading import Detection
 from osu_vision.perception.tracker import Track
 
-CENTRE = complex(WIDTH / 2, HEIGHT / 2)
+CENTRE = complex(CENTRE_X, CENTRE_Y)
 
 
 @dataclass(frozen=True)

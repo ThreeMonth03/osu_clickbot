@@ -4,6 +4,7 @@ from threading import Thread
 import numpy as np
 import pytest
 
+from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.transport.protocol import (
     HEADER,
     MAGIC,
@@ -40,7 +41,8 @@ def test_fragmented_frame_with_sound_and_reply():
 
 
 @pytest.mark.parametrize(
-    "size", [(257, 192, 0), (256, 0, 0), (256, 192, MAX_SOUNDS + 1)]
+    "size",
+    [(WIDTH + 1, HEIGHT, 0), (WIDTH, 0, 0), (WIDTH, HEIGHT, MAX_SOUNDS + 1)],
 )
 def test_reject_sizes_beyond_the_limits(size):
     a, b = socket.socketpair()

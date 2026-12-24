@@ -10,12 +10,12 @@ import numpy as np
 from osu_vision.datasets import effects
 from osu_vision.datasets.beatmap import Chart, approach_rate_for
 from osu_vision.datasets.mods import SPEEDS
-from osu_vision.frame import HEIGHT, WIDTH
+from osu_vision.frame import CENTRE_X, CENTRE_Y, HEIGHT, WIDTH
 
 # AR0 with HT (2400 ms) to AR10 with DT (300 ms), and CS0 (54.4) to CS10 (9.6),
 # with a margin.
 PREEMPT_RANGE_MS, RADIUS_RANGE = (270.0, 2450.0), (8.8, 56.0)
-HIDDEN_SHARE = 0.3
+HIDDEN_SHARE = 0.4  # The hardest mod to read.
 # With HD a note fades in for 40% of its time, then out for 30%. By the
 # formula it is gone 30% before the hit; on recordings it was 28%.
 HIDDEN_IN, HIDDEN_OUT, HIDDEN_GONE = 0.4, 0.3, 0.28
@@ -154,7 +154,7 @@ def sample_style(rng: np.random.Generator) -> Style:
         preempt=preempt,
         osu_radius=_radius(rng),
         scale=rng.uniform(0.44, 0.53),
-        shift=np.array([WIDTH / 2, HEIGHT / 2 + 3]) + rng.uniform(-9, 9, 2),
+        shift=np.array([CENTRE_X, CENTRE_Y]) + rng.uniform(-9, 9, 2),
         mirror=np.where(rng.random(2) < 0.5, -1, 1),
         background=_background(rng),
         palette=palette,
@@ -171,7 +171,7 @@ def lab_style(rng: np.random.Generator, chart: Chart) -> Style:
         preempt=chart.preempt_ms,
         osu_radius=chart.radius,
         scale=0.5,
-        shift=np.array([WIDTH / 2, HEIGHT / 2 + 3]),
+        shift=np.array([CENTRE_X, CENTRE_Y]),
         mirror=np.ones(2),
         skin=Skin(),
         hidden=False,

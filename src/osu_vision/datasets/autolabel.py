@@ -13,19 +13,52 @@ import cv2
 import numpy as np
 
 from osu_vision.datasets.beatmap import SPINNER, Chart
+from osu_vision.datasets.labels import STRIDE
 from osu_vision.datasets.scene import (
     APPROACH_GROWTH,
     Timeline,
     label_moment,
 )
-from osu_vision.datasets.style import lab_style
+from osu_vision.datasets.style import OSU_CENTRE, lab_style
+from osu_vision.frame import CENTRE_X, CENTRE_Y, HEIGHT, OSU_PX_PER_PX, WIDTH
+
+# Recordings made before December 25 show the playfield without a margin, and
+# their place in the present frame.
+OLD_WIDTH, OLD_HEIGHT = 256, 192
+OLD_LEFT, OLD_TOP = 16, 12
+
+
+def _in_frame(frames: np.ndarray) -> np.ndarray:
+    """Put frames of the old, smaller crop where they lie in today's."""
+    if frames.shape[1:3] != (OLD_HEIGHT, OLD_WIDTH):
+        return frames
+    below = HEIGHT - OLD_HEIGHT - OLD_TOP
+    aside = WIDTH - OLD_WIDTH - OLD_LEFT
+    margins = (0, 0), (OLD_TOP, below), (OLD_LEFT, aside), (0, 0)
+    return np.pad(frames, margins)
+
+
+def ignore_margin(target: np.ndarray, weight: np.ndarray) -> None:
+    """Do not judge what the old crop did not show."""
+    seen = np.zeros(target.shape[-2:], bool)
+    rows = slice(OLD_TOP // STRIDE, (OLD_TOP + OLD_HEIGHT) // STRIDE)
+    columns = slice(OLD_LEFT // STRIDE, (OLD_LEFT + OLD_WIDTH) // STRIDE)
+    seen[rows, columns] = True
+    target[..., ~seen] = 0
+    weight[..., ~seen] = 0
+
+
+def was_small(directory: str | Path) -> bool:
+    """Whether a recording was made with the old crop."""
+    with np.load(next(Path(directory).glob("frames_*.npz"))) as data:
+        return data["frames"].shape[1:3] == (OLD_HEIGHT, OLD_WIDTH)
 
 
 def load_recording(directory: str | Path) -> tuple[np.ndarray, np.ndarray]:
     frames, stamps = [], []
     for path in sorted(Path(directory).glob("frames_*.npz")):
         with np.load(path) as data:
-            frames.append(data["frames"])
+            frames.append(_in_frame(data["frames"]))
             stamps.append(data["metadata"][:, 1])
     if not frames:
         raise ValueError(f"No recorded frames in {directory}")
@@ -58,9 +91,10 @@ def hide_cursor(frames: np.ndarray) -> np.ndarray:
     return hidden
 
 
-def to_pixels(points, shift_y=3.0):
-    """Default playfield crop -> frame pixels, as measured in the lab."""
-    return np.asarray(points, np.float32) / 2 + (0, shift_y)
+def to_pixels(points):
+    """osu! pixels -> frame pixels, as measured in the lab."""
+    centred = np.asarray(points, np.float32) - OSU_CENTRE
+    return centred / OSU_PX_PER_PX + (CENTRE_X, CENTRE_Y)
 
 
 def align(frames, times, chart: Chart, step_ms=4.0) -> tuple[float, float]:
