@@ -1,7 +1,7 @@
 [project]
 name = "osu-vision-lab"
 version = "0.2.0"
-description = "Pixel-only osu!lazer perception and planning, observation only"
+description = "Pixel-only osu!lazer player: perception, planning and input"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["numpy", "opencv-python-headless", "torch"]
@@ -39,6 +39,9 @@ source_modules = [
     "osu_vision.commands.capture",
     "osu_vision.commands.receive",
     "osu_vision.commands.shadow",
+    "osu_vision.commands.live",
+    "osu_vision.commands.play",
+    "osu_vision.play",
 ]
 forbidden_modules = [
     "osu_vision.datasets",
@@ -62,8 +65,9 @@ layers = [
     "commands",
     "training | evaluation",
     "datasets",
+    "play",
     "control | capture",
     "transport",
     "perception",
-    "frame | paths | stats | workers",
+    "frame | modes | paths | stats | workers",
 ]

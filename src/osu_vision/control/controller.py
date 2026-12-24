@@ -8,10 +8,12 @@ press keys.
 from __future__ import annotations
 
 from collections import deque
+from copy import copy, deepcopy
 from dataclasses import dataclass
 
 import numpy as np
 
+from osu_vision.control.command import Command
 from osu_vision.control.motion import Motion, MotionLimits
 from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.perception.detector import Detection
@@ -19,14 +21,6 @@ from osu_vision.perception.perception import Sight
 from osu_vision.perception.tracker import Track
 
 CENTRE = np.array([WIDTH / 2, HEIGHT / 2])
-
-
-@dataclass(frozen=True)
-class Command:
-    x: float
-    y: float
-    pressed: bool
-    key: int  # Alternates 0/1 so fast streams get distinct presses.
 
 
 @dataclass(frozen=True)
@@ -155,6 +149,20 @@ class Controller:
         held = now_ms < self._press_until and due > self.timing.release_gap_ms
         x, y = map(float, self.motion.position)
         return Command(x, y, held, self._key)
+
+    def rehearsal(self) -> Controller:
+        """Return a copy to try commands on without any effect here."""
+        twin = copy(self)
+        twin.motion = deepcopy(self.motion)
+        twin.presses, twin.given_up = self.presses[-1:], []
+        twin._queue = [copy(track) for track in self._queue]
+        twin._ball = copy(self._ball)  # Only observe() changes its insides.
+        return twin
+
+    def rest_until(self, now_ms: float) -> None:
+        """Nobody carried out commands until now: the cursor stood still."""
+        self.motion.halt()
+        self._last_ms = now_ms
 
     def _due(self, index: int, now_ms: float) -> float:
         """Milliseconds until the queued target must be pressed."""

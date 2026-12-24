@@ -16,12 +16,12 @@ class Recorder:
     ):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=False)
-        self.metadata = dict(
-            metadata,
-            kind="captured_lazer_pixels",
-            labels="none",
-            action_applied=False,
-        )
+        self.metadata = {
+            "action_applied": False,
+            **metadata,
+            "kind": "captured_lazer_pixels",
+            "labels": "none",
+        }
         (self.directory / "session.json").write_text(
             json.dumps(self.metadata, indent=2)
         )

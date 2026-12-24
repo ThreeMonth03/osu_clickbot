@@ -10,6 +10,7 @@ import sys
 from importlib import import_module
 
 COMMANDS = {
+    "play": "Windows: play the map on screen with mouse and keys",
     "shadow": "Windows: observe the running game, optionally record",
     "capture": "Windows: the capture half of shadow",
     "profile-capture": "Windows: time every capture stage",

@@ -40,6 +40,11 @@ class Motion:
         self.acceleration = np.zeros(2)
         self.limits = limits or MotionLimits()
 
+    def halt(self) -> None:
+        """Stand still where the cursor is."""
+        self.velocity = np.zeros(2)
+        self.acceleration = np.zeros(2)
+
     def time_to(self, goal, close_enough: float = 0.0) -> float:
         """Milliseconds a smooth move there takes within the limits."""
         gap = np.asarray(goal, np.float64) - self.position

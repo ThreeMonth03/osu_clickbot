@@ -1,4 +1,4 @@
-"""Bounded, observation-only capture of the isolated client.
+"""Bounded capture of the isolated client.
 
 Each request waits for its response, keeping at most one frame in flight. The
 capture thread continues updating while the policy is busy. All timestamps are
@@ -54,6 +54,7 @@ class Measurements:
     identical_pixel_frames: int = 0
     sounds: int = 0
     last_reply: dict | None = None
+    played: dict | None = None  # What the hands did, if there were any.
     last_frame: np.ndarray | None = None
     stop_reason: str = "duration"
     error: str | None = None
@@ -84,6 +85,7 @@ class Measurements:
             "stop_reason": self.stop_reason,
             "error": self.error,
             "last_prediction": self.last_reply,
+            "played": self.played,
             "note": NOTE,
         }
 

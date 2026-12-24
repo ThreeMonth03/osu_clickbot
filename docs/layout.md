@@ -12,12 +12,13 @@ osu_clickbot/
 │   ├── capture/            Windows：找視窗、擷取畫面與遊戲聲音、量測（唯讀）
 │   ├── transport/          Windows 與 WSL 之間的協定、接收端、錄製
 │   ├── perception/         像素 → 物件 → 預測點擊時間，可用音樂節拍微調
-│   ├── control/            預測 → 平滑軌跡與按鍵計畫（只輸出資料）
+│   ├── control/            預測 → 平滑軌跡與按鍵排程（只輸出資料）
+│   ├── play/               照排程操作滑鼠與鍵盤；唯一會送出輸入的地方
 │   ├── datasets/           離線：譜面、練習譜產生器、模組、合成畫面、錄影標記
 │   ├── training/           離線：訓練與可續訓的存檔
 │   ├── evaluation/         離線：模擬遊戲、模擬考、錄影評分
 │   ├── commands/           每個子指令的參數與輸出
-│   └── frame.py paths.py stats.py workers.py   共用的畫面規格、路徑、統計、子程序
+│   └── frame.py modes.py paths.py stats.py workers.py   共用的畫面規格、執行模式、路徑、統計、子程序
 ├── tests/                  對應 src/osu_vision 的領域
 ├── dependencies/           執行環境與檢查工具的鎖定版本
 ├── docs/
@@ -32,7 +33,7 @@ osu_clickbot/
 | 新的子指令 | `commands/`，並在 `commands/cli.py` 登記；不在 `scripts/` 加檔案 |
 | 即時判斷會用到的程式 | `perception/` 或 `control/` |
 | 會讀譜面的程式 | `datasets/`、`training/` 或 `evaluation/` |
-| Windows API | `capture/windows.py`、`capture/nvidia.py` 或 `capture/sound.py` |
+| Windows API | 唯讀的放 `capture/windows.py`、`capture/nvidia.py` 或 `capture/sound.py`；送出輸入的只有 `play/keys.py` |
 | 新的譜面類型 | `datasets/patterns.py`，並在 `evaluation/exam.py` 加考題 |
 | 訓練進度 | `artifacts/checkpoints`；訓練程式自己管理 |
 | 路徑 | `paths.py`，不在別處拼字串 |
@@ -45,4 +46,4 @@ osu_clickbot/
 
 1. **只看像素**：擷取、傳輸、感知、控制不得 import 譜面、標記或訓練程式。
 2. **純決策**：感知與控制不知道視窗與網路。
-3. **由上往下**：`commands` → `training`／`evaluation` → `datasets` → 即時模組 → 共用規格。
+3. **由上往下**：`commands` → `training`／`evaluation` → `datasets` → `play` → 其他即時模組 → 共用規格。

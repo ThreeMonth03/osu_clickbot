@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 
 from osu_vision.commands.options import add_port
+from osu_vision.modes import OBSERVED, PLAYED
 from osu_vision.paths import REPORTS
 from osu_vision.transport.receiver import Echo, Policy, Receiver
 from osu_vision.transport.recording import Recorder
@@ -31,6 +32,13 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--detector", help="Object detector; without one, only echo"
     )
+    parser.add_argument(
+        "--play",
+        action="store_true",
+        help="Answer with commands for the Windows half to carry out",
+    )
+    parser.add_argument("--flashlight", action="store_true")
+    parser.add_argument("--lead-ms", type=float, default=0.0)
     parser.add_argument("--record", help="New directory for raw frames")
     parser.add_argument(
         "--context",
@@ -41,10 +49,17 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--output", type=Path, default=REPORTS / "receiver.json"
     )
-    return parser.parse_args(arguments)
+    args = parser.parse_args(arguments)
+    if args.play and not args.detector:
+        parser.error("--play needs a --detector")
+    return args
 
 
 def load(args) -> Policy:
+    if args.play:
+        from osu_vision.play.brain import Brain, Setup
+
+        return Brain(args.detector, Setup(args.flashlight, args.lead_ms))
     if args.detector:
         from osu_vision.transport.planner import Planner
 
@@ -58,6 +73,7 @@ def open_recorder(args, policy: Policy) -> Recorder | None:
     metadata = {
         "context": args.context,
         "checkpoint": args.detector,
+        "action_applied": args.play,
         "metadata_columns": METADATA_COLUMNS,
         "inference_inputs": "pixels_and_onset_strengths",
         "model_task": policy.task,
@@ -82,6 +98,7 @@ def main(arguments: list[str]) -> None:
             recording = recorder.close()
     result = {
         **receiver.report(),
+        "mode": PLAYED if args.play else OBSERVED,
         "context": args.context,
         "stop_reason": "error" if error else "peer_closed",
         "error": error,

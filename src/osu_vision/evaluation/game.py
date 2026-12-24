@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from osu_vision.control.controller import Command
+from osu_vision.control.command import Command
 from osu_vision.datasets import drawing
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.interface import Interface

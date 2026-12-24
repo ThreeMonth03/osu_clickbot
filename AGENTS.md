@@ -7,6 +7,7 @@
 - User-authorized exception: the isolated client's own sound may correct predicted hit times. Only onset times and strengths leave the capture module; never record or send audio, and never listen to other programs.
 - Keep synthetic pretraining, captured game data, shadow inference and actual gameplay results clearly distinguished.
 - Default to observation only. Do not enable mouse/keyboard control without verified logged-out state and explicit run scope.
+- User-authorized exception (2026-12-25): the `play` command may control the mouse and keyboard in the isolated client. Verify the logged-out state before every test run, and never test on the user's account. The tool itself needs no login check. Add nothing that evades anti-cheat.
 - Measure timestamps on one clock for round trips. Never subtract Windows and Linux monotonic clocks directly.
 
 # Code quality
