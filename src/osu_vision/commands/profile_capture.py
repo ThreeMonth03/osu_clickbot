@@ -15,10 +15,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from osu_vision.capture.camera import open_camera
 from osu_vision.capture.profiler import CaptureProfiler
 from osu_vision.capture.reader import LatestFrame
 from osu_vision.capture.target import Target, find_target
-from osu_vision.commands.capture import open_camera
 from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.stats import percentiles
 

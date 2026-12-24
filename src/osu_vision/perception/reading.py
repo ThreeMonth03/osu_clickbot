@@ -1,0 +1,106 @@
+"""Decode the maps of the network. Free of PyTorch, which Windows lacks."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+import cv2
+import numpy as np
+
+from osu_vision.frame import (
+    APPROACH,
+    BALL,
+    DOUBT,
+    HEAD,
+    HIDDEN,
+    IS_SLIDER,
+    OFFSET_X,
+    SIZE,
+    SIZE_UNIT_PX,
+    SPIN,
+    WIDTH,
+)
+
+# More than dense AR0 scenes ever show; bounds the work on odd screens.
+MOST_PEAKS = 32
+OFFSETS = -10.0, 10.0  # In cells; notes of a stack move aside.
+# Approach values at which a finished network knows its typical error.
+BIAS_KNOTS = np.linspace(0.05, 0.95, 10)
+
+
+class Network(Protocol):
+    """Frames joined on their channels in, one map per output channel out."""
+
+    lags_ms: tuple[float, ...]
+    approach_bias: np.ndarray
+
+    def __call__(self, pixels: np.ndarray) -> np.ndarray: ...
+
+
+@dataclass(frozen=True)
+class Detection:
+    """Pixel position in the 256x192 crop; approach runs 1 -> 0 at hit time.
+
+    `doubt` is the error the network expects in its own approach reading.
+    """
+
+    x: float
+    y: float
+    score: float
+    approach: float = 0.0
+    is_slider: bool = False
+    doubt: float = 0.02
+    hidden: bool = False  # Without an approach circle, as with HD.
+    radius: float = 18.0
+
+
+def _peaks(
+    logits: np.ndarray, threshold: float
+) -> list[tuple[int, int, float]]:
+    highest = cv2.dilate(logits, np.ones((3, 3), np.uint8))
+    enough = np.log(threshold / (1 - threshold))
+    rows, columns = np.nonzero((logits >= highest) & (logits > enough))
+    values = logits[rows, columns]
+    best = np.argsort(-values)[:MOST_PEAKS]
+    return [
+        (int(rows[i]), int(columns[i]), float(1 / (1 + np.exp(-values[i]))))
+        for i in best
+    ]
+
+
+def decode(
+    output: np.ndarray,
+    threshold: float = 0.4,
+    approach_bias: np.ndarray | None = None,
+):
+    """Turn one network output into heads, balls and a spinner flag."""
+    stride = WIDTH / output.shape[-1]
+
+    def approach_of(cell) -> float:
+        reading = float(cell[APPROACH])
+        if approach_bias is None:
+            return reading
+        table = approach_bias[int(cell[HIDDEN] > 0)]
+        return reading - float(np.interp(reading, BIAS_KNOTS, table))
+
+    def build(channel):
+        found = []
+        for row, column, score in _peaks(output[channel], threshold):
+            cell = output[:, row, column]
+            dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *OFFSETS)
+            found.append(
+                Detection(
+                    float((column + dx) * stride),
+                    float((row + dy) * stride),
+                    score,
+                    approach_of(cell),
+                    bool(cell[IS_SLIDER] > 0),
+                    float(np.exp(np.clip(cell[DOUBT], -7, 0))),
+                    bool(cell[HIDDEN] > 0),
+                    float(cell[SIZE]) * SIZE_UNIT_PX,
+                )
+            )
+        return found
+
+    return build(HEAD), build(BALL), bool(_peaks(output[SPIN], 0.5))

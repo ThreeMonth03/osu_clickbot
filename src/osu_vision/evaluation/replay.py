@@ -14,8 +14,8 @@ from osu_vision.control.controller import Controller, Press
 from osu_vision.datasets.autolabel import to_pixels
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.frame import OSU_PX_PER_PX
-from osu_vision.perception.detector import Detection
 from osu_vision.perception.perception import Perception
+from osu_vision.perception.reading import Detection
 
 MATCH_MS = 150
 

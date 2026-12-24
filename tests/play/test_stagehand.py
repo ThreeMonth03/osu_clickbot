@@ -1,13 +1,11 @@
 import time
 
-import numpy as np
 import pytest
 
 from osu_vision.control.command import Command, Schedule
 from osu_vision.play.performer import Performer
 from osu_vision.play.script import read_schedule, write_schedule
-from osu_vision.play.stagehand import Guard, Prompter, Stagehand
-from osu_vision.transport.protocol import Shot
+from osu_vision.play.stagehand import Guard, Stagehand
 
 
 class Target:
@@ -82,23 +80,11 @@ def test_a_refused_input_ends_up_in_the_report():
     assert "refused" in stagehand.report()["input_error"]
 
 
-def test_the_answer_reaches_the_performer_unchanged():
+def test_a_schedule_survives_the_way_through_a_reply():
     planned = Schedule(
         7, [Command(1.25, 2.5, True, 1), Command(3, 4, False, 0)]
     )
-
-    class Asker:
-        def ask(self, shot):
-            return {"seq": shot.seq, **write_schedule(planned)}
-
-    class Listener:
-        def take(self, schedule):
-            self.schedule = schedule
-
-    listener = Listener()
-    shot = Shot(3, 1, 2, np.zeros((2, 2, 3), np.uint8))
-    Prompter(Asker(), listener).ask(shot)
-    assert listener.schedule == planned
+    assert read_schedule({"seq": 3, **write_schedule(planned)}) == planned
 
 
 def test_a_schedule_with_an_unknown_key_is_refused():

@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.perception.detector import TASK, load_detector
+from osu_vision.perception.detector import TASK, load_network
 from osu_vision.perception.perception import Perception
 from osu_vision.transport.protocol import Shot
 
@@ -23,8 +23,7 @@ class Planner:
         self.device = device or (
             "cuda" if torch.cuda.is_available() else "cpu"
         )
-        model = load_detector(checkpoint, self.device)
-        self.perception = Perception(model)
+        self.perception = Perception(load_network(checkpoint, self.device))
 
     def predict(self, shot: Shot) -> dict:
         """Plan from one frame; positions are 0..1, times relative to it."""

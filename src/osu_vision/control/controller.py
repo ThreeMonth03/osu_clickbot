@@ -2,25 +2,26 @@
 
 Pure logic on one clock (milliseconds) and frame pixels. This module only
 returns data; it imports no input API, so using it cannot move the mouse or
-press keys.
+press keys. Points are complex numbers, as in `motion`.
 """
 
 from __future__ import annotations
 
 from collections import deque
-from copy import copy, deepcopy
+from copy import copy
 from dataclasses import dataclass
+from math import cos, inf, pi, sin
 
 import numpy as np
 
 from osu_vision.control.command import Command
 from osu_vision.control.motion import Motion, MotionLimits
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.perception.detector import Detection
 from osu_vision.perception.perception import Sight
+from osu_vision.perception.reading import Detection
 from osu_vision.perception.tracker import Track
 
-CENTRE = np.array([WIDTH / 2, HEIGHT / 2])
+CENTRE = complex(WIDTH / 2, HEIGHT / 2)
 
 
 @dataclass(frozen=True)
@@ -69,13 +70,13 @@ class _Ball:
 
     MEMORY_MS = 45.0  # Longer would cut corners, shorter would shake.
 
-    def __init__(self, now_ms: float, spot: np.ndarray):
-        self.position, self.velocity = spot, np.zeros(2)
-        self.pressed_ms, self.seen_ms = now_ms, -np.inf
+    def __init__(self, now_ms: float, spot: complex):
+        self.position, self.velocity = spot, 0j
+        self.pressed_ms, self.seen_ms = now_ms, -inf
         self.visible = False
-        self._sightings: deque[tuple[float, np.ndarray]] = deque()
+        self._sightings: deque[tuple[float, complex]] = deque()
 
-    def add(self, now_ms: float, spot: np.ndarray) -> None:
+    def add(self, now_ms: float, spot: complex) -> None:
         self.position, self.seen_ms, self.visible = spot, now_ms, True
         self._sightings.append((now_ms, spot))
         while now_ms - self._sightings[0][0] > self.MEMORY_MS:
@@ -85,7 +86,8 @@ class _Ball:
         if times[-1] - times[0] < 6:  # Too short to tell a speed.
             return
         times -= times.mean()
-        self.velocity = times @ (spots - spots.mean(0)) / (times @ times)
+        slope = times @ (spots - spots.mean()) / (times @ times)
+        self.velocity = complex(slope)
 
 
 class Controller:
@@ -107,10 +109,10 @@ class Controller:
         self._last_ms: float | None = None
         self._radius = 18.0
         self._queue: list[Track] = []
-        self._press_until = -np.inf
+        self._press_until = -inf
         self._key = 1
         self._ball: _Ball | None = None  # Set while a slider may be held.
-        self._spinning_until = -np.inf
+        self._spinning_until = -inf
 
     def observe(self, now_ms: float, sight: Sight) -> None:
         """Take in what one frame captured at `now_ms` showed."""
@@ -122,10 +124,10 @@ class Controller:
             self._update_ball(self._ball, now_ms, sight.balls)
 
     def _update_ball(self, ball: _Ball, now_ms, balls: list[Detection]):
-        spots = [np.array([b.x, b.y]) for b in balls]
-        gaps = [np.hypot(*(spot - ball.position)) for spot in spots]
+        spots = [complex(b.x, b.y) for b in balls]
+        gaps = [abs(spot - ball.position) for spot in spots]
         if gaps and min(gaps) < self.aim.ball_jump_px:
-            ball.add(now_ms, spots[int(np.argmin(gaps))])
+            ball.add(now_ms, spots[gaps.index(min(gaps))])
         elif now_ms - ball.seen_ms > self.timing.ball_gone_ms:
             ball.visible = False
 
@@ -147,13 +149,13 @@ class Controller:
             self.motion.step(self.motion.position, elapsed, 60)
         # Let go just before the next press so it registers as a new one.
         held = now_ms < self._press_until and due > self.timing.release_gap_ms
-        x, y = map(float, self.motion.position)
-        return Command(x, y, held, self._key)
+        spot = self.motion.position
+        return Command(spot.real, spot.imag, held, self._key)
 
     def rehearsal(self) -> Controller:
         """Return a copy to try commands on without any effect here."""
         twin = copy(self)
-        twin.motion = deepcopy(self.motion)
+        twin.motion = copy(self.motion)
         twin.presses, twin.given_up = self.presses[-1:], []
         twin._queue = [copy(track) for track in self._queue]
         twin._ball = copy(self._ball)  # Only observe() changes its insides.
@@ -167,7 +169,7 @@ class Controller:
     def _due(self, index: int, now_ms: float) -> float:
         """Milliseconds until the queued target must be pressed."""
         if index >= len(self._queue):
-            return np.inf
+            return inf
         return self._queue[index].due_ms - self.timing.lead_ms - now_ms
 
     def _press_due_target(self, now_ms):
@@ -175,8 +177,8 @@ class Controller:
         if due > 0:
             return
         track = self._queue[0]
-        offset = self.motion.position - (track.x, track.y)
-        if np.hypot(*offset) <= self.aim.reach * self._radius:
+        offset = self.motion.position - complex(track.x, track.y)
+        if abs(offset) <= self.aim.reach * self._radius:
             self._press(now_ms, track)
         elif due < -self.timing.late_ms:
             self._finish(track, now_ms)
@@ -192,11 +194,12 @@ class Controller:
         timing = self.timing
         tap = timing.slider_tap_ms if track.is_slider else timing.tap_ms
         self._press_until = now_ms + tap
-        x, y = map(float, self.motion.position)
-        self.presses.append(Press(now_ms, x, y, track.is_slider))
-        spot = np.array([track.x, track.y])
+        spot = self.motion.position
+        self.presses.append(
+            Press(now_ms, spot.real, spot.imag, track.is_slider)
+        )
         # A ball showing up there is better proof of a slider than its head.
-        self._ball = _Ball(now_ms, spot)
+        self._ball = _Ball(now_ms, complex(track.x, track.y))
 
     def _held_ball(self, now_ms, due) -> _Ball | None:
         if self._ball is None:
@@ -215,7 +218,7 @@ class Controller:
         shortest = self.timing.ball_leave_ms
         if not self._queue:
             return shortest
-        spot = (self._queue[0].x, self._queue[0].y)
+        spot = complex(self._queue[0].x, self._queue[0].y)
         needed = self.motion.time_to(spot, self.aim.reach * self._radius)
         return max(shortest, needed)
 
@@ -230,41 +233,38 @@ class Controller:
     def _spin(self, now_ms, elapsed):
         self._press_until = now_ms + 20
         ahead = 20.0
-        rate = 2 * np.pi / self.timing.spin_period_ms
+        rate = 2 * pi / self.timing.spin_period_ms
         angle = rate * (now_ms + ahead)
-        radial = np.array([np.cos(angle), np.sin(angle)])
-        tangent = np.array([-radial[1], radial[0]])
-        radius = self.aim.spin_radius_px
-        self.motion.step(
-            CENTRE + radius * radial, elapsed, ahead, radius * rate * tangent
-        )
+        arm = self.aim.spin_radius_px * complex(cos(angle), sin(angle))
+        self.motion.step(CENTRE + arm, elapsed, ahead, 1j * rate * arm)
 
     def _sweep(self, now_ms, elapsed):
         """Pass the light over the whole field to find the next notes."""
-        turn = 2 * np.pi * now_ms / self.timing.sweep_period_ms
+        turn = 2 * pi * now_ms / self.timing.sweep_period_ms
+        width, height = self.aim.sweep_px
         # Two speeds that do not match draw a different path every time.
-        spot = np.array([np.sin(turn), np.sin(1.62 * turn)])
-        self.motion.step(CENTRE + self.aim.sweep_px * spot, elapsed, 25)
+        spot = complex(width * sin(turn), height * sin(1.62 * turn))
+        self.motion.step(CENTRE + spot, elapsed, 25)
 
     def _approach(self, now_ms, elapsed):
         track, due = self._queue[0], self._due(0, now_ms)
-        velocity = self._pass_through(now_ms)
-        rest = 0.0 if velocity.any() else self.timing.settle_ms
+        velocity = self._pass_through()
+        rest = 0.0 if velocity else self.timing.settle_ms
         arrive = min(max(due - rest, 0.0), self.timing.travel_ms)
-        self.motion.step((track.x, track.y), elapsed, arrive, velocity)
+        self.motion.step(complex(track.x, track.y), elapsed, arrive, velocity)
 
-    def _pass_through(self, now_ms) -> np.ndarray:
+    def _pass_through(self) -> complex:
         """Velocity to keep at the next press when another follows quickly."""
         if len(self._queue) < 2 or self._queue[0].is_slider:
-            return np.zeros(2)
+            return 0j
         first, second = self._queue[:2]
         gap = second.due_ms - first.due_ms
         if not 0 < gap < self.aim.stream_gap_ms:
-            return np.zeros(2)
-        start, since = np.array([first.x, first.y]), gap
+            return 0j
+        start, since = complex(first.x, first.y), gap
         if self.presses and first.due_ms - self.presses[-1].at_ms < 2 * gap:
-            start = np.array([self.presses[-1].x, self.presses[-1].y])
+            start = complex(self.presses[-1].x, self.presses[-1].y)
             since = second.due_ms - self.presses[-1].at_ms
-        velocity = (np.array([second.x, second.y]) - start) / max(since, gap)
+        velocity = (complex(second.x, second.y) - start) / max(since, gap)
         longest = self.aim.through_speed_px_ms
-        return velocity * min(1.0, longest / max(np.hypot(*velocity), 1e-9))
+        return velocity * min(1.0, longest / max(abs(velocity), 1e-9))

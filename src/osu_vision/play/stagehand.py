@@ -9,9 +9,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from osu_vision.play.performer import Performer
-from osu_vision.play.script import read_schedule
 from osu_vision.stats import percentiles
-from osu_vision.transport.protocol import Shot
 
 TICK_S = 0.001
 # Python would otherwise let another thread run for 5 ms at a time.
@@ -20,10 +18,6 @@ SWITCH_S = 0.0005
 
 class Watched(Protocol):
     def problem(self) -> str | None: ...
-
-
-class Asker(Protocol):
-    def ask(self, shot: Shot) -> dict: ...
 
 
 class Guard:
@@ -77,15 +71,3 @@ class Stagehand:
             "press_late_ms": percentiles(late),
             "input_error": self.error,
         }
-
-
-class Prompter:
-    """Ask the receiver, and hand its schedule to the performer."""
-
-    def __init__(self, asker: Asker, performer: Performer):
-        self._asker, self._performer = asker, performer
-
-    def ask(self, shot: Shot) -> dict:
-        reply = self._asker.ask(shot)
-        self._performer.take(read_schedule(reply))
-        return {"seq": reply["seq"], "from_ms": reply["from_ms"]}

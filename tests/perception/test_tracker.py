@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from osu_vision.perception.detector import Detection
+from osu_vision.perception.reading import Detection
 from osu_vision.perception.tracker import HitTracker, Tracking
 
 

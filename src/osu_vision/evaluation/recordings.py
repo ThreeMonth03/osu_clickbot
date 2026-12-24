@@ -16,7 +16,7 @@ from osu_vision.datasets.recordings import (
 )
 from osu_vision.evaluation.replay import Truth, replay, score
 from osu_vision.paths import CAPTURED
-from osu_vision.perception.detector import ObjectDetector, load_detector
+from osu_vision.perception.detector import TorchNetwork, load_network
 from osu_vision.perception.perception import FLASHLIGHT, Perception
 from osu_vision.workers import worker_pool
 
@@ -24,8 +24,8 @@ Job = tuple[Path, str, str, bool]  # Model, device, recording, hide cursor.
 
 
 @cache
-def _model(path: Path, device: str) -> ObjectDetector:
-    return load_detector(path, device)
+def _model(path: Path, device: str) -> TorchNetwork:
+    return load_network(path, device)
 
 
 def _score(job: Job) -> dict:

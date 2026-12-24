@@ -1,10 +1,9 @@
-"""Dense detector: BGR frames -> heads, approach progress, balls."""
+"""The network and its loss: BGR frames -> maps that `reading` decodes."""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-import cv2
 import numpy as np
 import torch
 from torch import nn
@@ -19,20 +18,12 @@ from osu_vision.frame import (
     HIDDEN,
     HISTORY_LAGS_MS,
     IS_SLIDER,
-    OFFSET_X,
     SIZE,
-    SIZE_UNIT_PX,
-    SPIN,
-    WIDTH,
 )
+from osu_vision.perception.reading import BIAS_KNOTS
 
 TASK = "object_detector_v4"
 FINER = 2  # Output cells per side of one stride-4 feature.
-# More than dense AR0 scenes ever show; bounds the work on odd screens.
-MOST_PEAKS = 32
-# Approach values at which a finished network knows its typical error.
-OFFSETS = -10.0, 10.0  # In cells; notes of a stack move aside.
-BIAS_KNOTS = np.linspace(0.05, 0.95, 10)
 
 
 @dataclass(frozen=True)
@@ -96,74 +87,6 @@ class ObjectDetector(nn.Module):
         return self.head(x)
 
 
-@dataclass(frozen=True)
-class Detection:
-    """Pixel position in the 256x192 crop; approach runs 1 -> 0 at hit time.
-
-    `doubt` is the error the network expects in its own approach reading.
-    """
-
-    x: float
-    y: float
-    score: float
-    approach: float = 0.0
-    is_slider: bool = False
-    doubt: float = 0.02
-    hidden: bool = False  # Without an approach circle, as with HD.
-    radius: float = 18.0
-
-
-def _peaks(
-    logits: np.ndarray, threshold: float
-) -> list[tuple[int, int, float]]:
-    highest = cv2.dilate(logits, np.ones((3, 3), np.uint8))
-    enough = np.log(threshold / (1 - threshold))
-    rows, columns = np.nonzero((logits >= highest) & (logits > enough))
-    values = logits[rows, columns]
-    best = np.argsort(-values)[:MOST_PEAKS]
-    return [
-        (int(rows[i]), int(columns[i]), float(1 / (1 + np.exp(-values[i]))))
-        for i in best
-    ]
-
-
-def decode(
-    output: np.ndarray,
-    threshold: float = 0.4,
-    approach_bias: np.ndarray | None = None,
-):
-    """Turn one network output into heads, balls and a spinner flag."""
-    stride = WIDTH / output.shape[-1]
-
-    def approach_of(cell) -> float:
-        reading = float(cell[APPROACH])
-        if approach_bias is None:
-            return reading
-        table = approach_bias[int(cell[HIDDEN] > 0)]
-        return reading - float(np.interp(reading, BIAS_KNOTS, table))
-
-    def build(channel):
-        found = []
-        for row, column, score in _peaks(output[channel], threshold):
-            cell = output[:, row, column]
-            dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *OFFSETS)
-            found.append(
-                Detection(
-                    float((column + dx) * stride),
-                    float((row + dy) * stride),
-                    score,
-                    approach_of(cell),
-                    bool(cell[IS_SLIDER] > 0),
-                    float(np.exp(np.clip(cell[DOUBT], -7, 0))),
-                    bool(cell[HIDDEN] > 0),
-                    float(cell[SIZE]) * SIZE_UNIT_PX,
-                )
-            )
-        return found
-
-    return build(HEAD), build(BALL), bool(_peaks(output[SPIN], 0.5))
-
-
 def _heatmap_loss(logits, truth, weight, positive):
     """Focal loss that is mild near a peak."""
     probability = logits.sigmoid()
@@ -219,3 +142,22 @@ def load_detector(path, device) -> ObjectDetector:
     model = ObjectDetector(Shape(**checkpoint["shape"])).to(device)
     model.load_state_dict(checkpoint["model"])
     return model.eval()
+
+
+class TorchNetwork:
+    """A loaded detector as the plain function that live code calls."""
+
+    def __init__(self, model: ObjectDetector):
+        self.lags_ms = model.shape.lags_ms
+        self.approach_bias = model.approach_bias.cpu().numpy()
+        self._model = model
+        self._device = next(model.parameters()).device
+
+    def __call__(self, pixels: np.ndarray) -> np.ndarray:
+        x = torch.from_numpy(pixels).to(self._device).permute(2, 0, 1)[None]
+        with torch.inference_mode():
+            return self._model(x.float() / 255)[0].cpu().numpy()
+
+
+def load_network(path, device) -> TorchNetwork:
+    return TorchNetwork(load_detector(path, device))

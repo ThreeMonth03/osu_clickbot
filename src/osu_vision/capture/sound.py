@@ -216,10 +216,11 @@ class SoundReader:
         self._meter, self._until_ns = OnsetMeter(), 0
         self._thread = Thread(target=self._run, daemon=True)
 
-    def start(self) -> None:
+    def __enter__(self) -> SoundReader:
         self._thread.start()
+        return self
 
-    def stop(self) -> None:
+    def __exit__(self, *_) -> None:
         self._stop.set()
         self._thread.join(timeout=3)
 

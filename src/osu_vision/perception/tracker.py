@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from osu_vision.perception.detector import Detection
+from osu_vision.perception.reading import Detection
 
 UNKNOWN_PREEMPT_MS = 700.0  # Until the first notes show the real one.
 # Per ms: AR0 with HT is 1/2400, AR11 is 1/300.

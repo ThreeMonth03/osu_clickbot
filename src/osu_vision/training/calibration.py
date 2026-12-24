@@ -11,7 +11,8 @@ import numpy as np
 import torch
 
 from osu_vision.frame import APPROACH, HEAD, HIDDEN
-from osu_vision.perception.detector import BIAS_KNOTS, ObjectDetector
+from osu_vision.perception.detector import ObjectDetector
+from osu_vision.perception.reading import BIAS_KNOTS
 
 FEWEST_READINGS = 40  # Per knot; with fewer the nearest knot is used.
 

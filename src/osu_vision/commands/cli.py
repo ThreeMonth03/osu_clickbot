@@ -10,6 +10,7 @@ import sys
 from importlib import import_module
 
 COMMANDS = {
+    "bot": "Windows: play map after map without WSL, F7 starts and stops",
     "play": "Windows: play the map on screen with mouse and keys",
     "shadow": "Windows: observe the running game, optionally record",
     "capture": "Windows: the capture half of shadow",
@@ -20,6 +21,7 @@ COMMANDS = {
     "charts": "Download the charts for training and the exam",
     "label": "WSL: label Auto recordings from their charts",
     "train": "WSL: train the object detector",
+    "export": "WSL: turn a detector into files for Windows",
     "evaluate": "WSL: score the detector offline",
 }
 

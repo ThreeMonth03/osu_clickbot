@@ -3,8 +3,8 @@ import pytest
 
 from osu_vision.control.controller import Aim, Controller, Timing
 from osu_vision.control.motion import MotionLimits
-from osu_vision.perception.detector import Detection
 from osu_vision.perception.perception import Sight
+from osu_vision.perception.reading import Detection
 from osu_vision.perception.tracker import Track
 
 LIMITS = MotionLimits()
@@ -65,7 +65,7 @@ def test_fast_jumps_arrive_without_teleporting():
 def test_target_beyond_the_limits_is_given_up_instead_of_clicked():
     late = track(250, 190, 10)  # 300 pixels away, seen 10 ms before the hit.
     controller = Controller()
-    controller.motion.position[:] = (5, 5)
+    controller.motion.position = 5 + 5j
     history = run(controller, [late], 300)
     assert controller.presses == []
     assert controller.given_up == [late]

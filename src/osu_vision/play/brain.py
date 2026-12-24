@@ -1,16 +1,14 @@
-"""The playing half in WSL: a frame in, a schedule of commands out."""
+"""The playing half that thinks: a frame in, a schedule of commands out."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
-import torch
-
+from osu_vision.control.command import Schedule
 from osu_vision.control.controller import Controller, Timing
-from osu_vision.control.pilot import Pilot
-from osu_vision.perception.detector import TASK, load_detector
+from osu_vision.control.pilot import Outlook, Pilot
 from osu_vision.perception.perception import FLASHLIGHT, Perception
+from osu_vision.perception.reading import Network
 from osu_vision.play.script import write_schedule
 from osu_vision.transport.protocol import Shot
 
@@ -21,35 +19,33 @@ class Setup:
 
     flashlight: bool = False
     lead_ms: float = 0.0  # Press this early to make up for a fixed delay.
+    reaction_ms: float = Outlook.reaction_ms
 
 
 class Brain:
     """Answer each frame with what the hands should do next."""
 
-    task = TASK
+    task = "schedule"
 
     def __init__(
-        self,
-        checkpoint: str | Path,
-        setup: Setup | None = None,
-        device: str | None = None,
+        self, network: Network, setup: Setup | None = None, device: str = ""
     ):
-        setup = setup or Setup()
-        self.device = device or (
-            "cuda" if torch.cuda.is_available() else "cpu"
-        )
+        setup, self.device = setup or Setup(), device
         self.perception = Perception(
-            load_detector(checkpoint, self.device),
-            tracking=FLASHLIGHT if setup.flashlight else None,
+            network, tracking=FLASHLIGHT if setup.flashlight else None
         )
-        timing = Timing(lead_ms=setup.lead_ms)
-        self.pilot = Pilot(Controller(timing, sweeps=setup.flashlight))
+        self.pilot = Pilot(
+            Controller(Timing(lead_ms=setup.lead_ms), sweeps=setup.flashlight),
+            Outlook(reaction_ms=setup.reaction_ms),
+        )
 
-    def predict(self, shot: Shot) -> dict:
-        now = shot.captured_ns / 1e6
-        sounds = shot.sounds
+    def think(self, shot: Shot) -> Schedule:
+        now, sounds = shot.captured_ns / 1e6, shot.sounds
         self.perception.listen(sounds["at_ns"] / 1e6, sounds["strength"])
-        schedule = self.pilot.plan(
+        return self.pilot.plan(
             now, lambda: self.perception.look(shot.frame, now)
         )
-        return {"prediction_kind": "schedule", **write_schedule(schedule)}
+
+    def predict(self, shot: Shot) -> dict:
+        """The same as the plain data of a reply."""
+        return write_schedule(self.think(shot))

@@ -9,13 +9,12 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import cv2
-import dxcam  # pyright: ignore[reportMissingImports] - Windows only
 
-from osu_vision.capture.reader import LatestFrame
+from osu_vision.capture.camera import filming, open_camera
 from osu_vision.capture.session import Session
 from osu_vision.capture.sound import SoundReader
 from osu_vision.capture.target import Target, find_target
@@ -23,8 +22,6 @@ from osu_vision.capture.windows import displays
 from osu_vision.commands.options import add_port, check_bounds
 from osu_vision.modes import OBSERVED, PLAYED
 from osu_vision.paths import REPORTS
-from osu_vision.play.performer import Performer, Stage
-from osu_vision.play.stagehand import Guard, Prompter, Stagehand
 from osu_vision.transport.client import connect
 from osu_vision.transport.wsl import private_ipv4
 
@@ -84,16 +81,6 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     return args
 
 
-def open_camera(target: Target, backend: str = "dxgi"):
-    return dxcam.create(
-        device_idx=target.display.device_idx,
-        output_idx=target.display.output_idx,
-        output_color="BGR",
-        max_buffer_len=4,
-        backend=backend,
-    )
-
-
 def snapshot(target: Target, geometry: dict, output: Path) -> None:
     camera = open_camera(target)
     try:
@@ -119,39 +106,21 @@ def open_session(target: Target, args, ears) -> Iterator[Session]:
         if not args.play:
             yield Session(target, policy, ears)
             return
-        from osu_vision.play.keys import WindowsHands, stop_key_down
+        from osu_vision.play.live import on_stage
 
-        guard = Guard(target, stop_key_down)
-        performer = Performer(WindowsHands(Stage(target.region)))
-        with Stagehand(performer, guard) as stagehand:
-            session = Session(guard, Prompter(policy, performer), ears)
+        with on_stage(target, policy, ears) as session:
             yield session
-        session.result.played = stagehand.report()
 
 
 def observe(target: Target, args) -> tuple[Session, str | None]:
     """Capture until the time is up; also return what went wrong with sound."""
-    camera = open_camera(target)
-    reader = LatestFrame(camera)
     ears = SoundReader(target.pid) if args.sound else None
-    try:
-        with open_session(target, args, ears) as session:
-            if ears:
-                ears.start()
-            camera.start(
-                region=target.output_region,
-                target_fps=args.fps,
-                video_mode=False,
-            )
-            reader.start()
-            session.run(reader, args.seconds)
-    finally:
-        reader.ask_to_stop()
-        camera.stop()
-        reader.join()
-        camera.release()
-        if ears:
-            ears.stop()
+    with (
+        open_session(target, args, ears) as session,
+        ears or nullcontext(),
+        filming(target, args.fps) as reader,
+    ):
+        session.run(reader, args.seconds)
     return session, ears.error if ears else None
 
 
