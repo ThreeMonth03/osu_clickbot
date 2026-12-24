@@ -30,7 +30,7 @@ from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import Style, fit_chart, sample_style
 from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 
-MENU_SHARE, REAL_CHART_SHARE = 0.06, 0.2
+MENU_SHARE, REAL_CHART_SHARE = 0.06, 0.4
 LIGHT_SHARE, LIGHT_RADIUS = 0.12, (74.0, 135.0)  # The FL mod.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 # Crowded charts are the hard ones, so they are drawn more often.

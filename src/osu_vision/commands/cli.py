@@ -17,6 +17,7 @@ COMMANDS = {
     "nvidia-settings": "Windows: read driver settings",
     "roundtrip": "Windows: benchmark transport and inference",
     "receive": "WSL: the inference half of shadow",
+    "charts": "Download the charts for training and the exam",
     "label": "WSL: label Auto recordings from their charts",
     "train": "WSL: train the object detector",
     "evaluate": "WSL: score the detector offline",
