@@ -21,7 +21,26 @@ Windows 擷取視窗 → 288×224 畫面 → CNN 找物件 → 追蹤縮圈、�
 .venv/bin/python scripts/osu_lab.py
 ```
 
-### 讓 AI 打
+### 做成一個資料夾，點兩下就能用
+
+不需要 WSL，也不需要另外安裝 Python。先把模型轉成 Windows 能跑的檔案：
+
+```bash
+.venv/bin/python scripts/osu_lab.py export
+```
+
+再於 Windows PowerShell 打包，不會下載任何東西：
+
+```powershell
+$repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
+& "$env:USERPROFILE\osu-ai-lab\.venv\Scripts\python.exe" "$repo\scripts\osu_lab.py" pack "$env:USERPROFILE\osu-ai-lab\osu-bot" --zip
+```
+
+打開資料夾裡的 `start.cmd`，在遊戲裡按 `F7` 開始。用法見 [docs/tool.md](docs/tool.md)，資料夾裡也有一份。
+
+### 從這個專案直接打
+
+判斷在 WSL 用顯卡算，另外會留下紀錄，適合做實驗。
 
 1. 在隔離版的設定裡關閉「高精度滑鼠」，並使用預設按鍵 `Z`、`X`。
 2. 於 Windows PowerShell 執行：
@@ -93,5 +112,6 @@ make format
 | [docs/layout.md](docs/layout.md) | 目錄用途，新檔案放哪裡 |
 | [STYLE.md](STYLE.md) | 寫法與每項檢查 |
 | [SECURITY.md](SECURITY.md) | 帳號、個人資料與外部檔案的規則 |
+| [docs/tool.md](docs/tool.md) | 打包後的工具怎麼用 |
 | [docs/detector.md](docs/detector.md) | 現行模型、結果與限制 |
 | [docs/measurements/](docs/measurements/) | 有日期的效能量測 |

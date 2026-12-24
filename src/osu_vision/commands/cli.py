@@ -11,6 +11,7 @@ from importlib import import_module
 
 COMMANDS = {
     "bot": "Windows: play map after map without WSL, F7 starts and stops",
+    "pack": "Windows: put the bot into one folder for a double click",
     "play": "Windows: play the map on screen with mouse and keys",
     "shadow": "Windows: observe the running game, optionally record",
     "capture": "Windows: the capture half of shadow",
