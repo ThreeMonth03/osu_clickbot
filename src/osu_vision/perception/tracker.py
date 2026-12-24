@@ -1,0 +1,367 @@
+"""Turn per-frame detections into predicted hit times. Pixels-only, causal.
+
+Approach progress falls linearly to zero at the hit, so every reading of it is
+an estimate of the hit time once the approach rate is known, and all notes of
+a map share that rate. One clock domain throughout: callers pass the capture
+clock, in milliseconds.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from osu_vision.perception.detector import Detection
+
+UNKNOWN_PREEMPT_MS = 700.0  # Until the first notes show the real one.
+# Per ms: AR0 with HT is 1/2400, AR11 is 1/300.
+RATES = 1 / 2700, 1 / 200
+# One clearly seen note reaches this weight; a long mistake gets no more.
+MOST_WEIGHT = 2e8
+Slope = tuple[float, float]  # Approach lost per ms, and its weight.
+
+
+@dataclass(frozen=True)
+class Tracking:
+    """Limits for deciding that two readings show the same note."""
+
+    match_px: float = 6.0
+    # The next note of a stack appears 2 pixels beside the one just hit.
+    leaving_px: float = 1.4
+    leaving_match_ms: float = 10.0
+    match_ms: float = 36.0  # Between predicted hit times; streams are 65+.
+    match_share: float = 0.1  # And this share of the time that is left.
+    match_doubt: float = 2.0  # And this many expected reading errors.
+    same_ms: float = 20.0  # No map asks for two presses this close together.
+    crowd_px: float = 12.0  # Notes this close are easily mixed up.
+    leaving_ms: float = 40.0  # A pressed note may stay in view this long.
+    attempts: int = 3  # How often one note may be pressed.
+    again_ms: float = 40.0  # The next press on the same spot comes later.
+    gone_ms: float = 40.0  # Unseen for this long: hit already, or a mistake.
+    overdue_ms: float = 60.0  # An unseen note is given up this late.
+    stale_ms: float = 120.0  # Until then it may still be found again.
+    confirm: int = 3  # Readings before a note is believed.
+    presence: float = 0.4  # Share of recent frames that must show it.
+    fades_below: float = 0.65  # With HD, notes start to vanish at 0.6.
+    # With FL, notes leave the light: remember those that were read this often.
+    remember_after: int | None = None
+    floor_ms: float = 1.5  # No single reading is better than this.
+    reading_error: float = 0.03  # Relative, on top of the doubt.
+    rate_error: float = 0.03  # Relative uncertainty of a well known rate.
+    # With HD the slope of a note misleads: rely on the map's rate instead.
+    cut_rate_error: float = 0.012
+
+
+@dataclass
+class Track:
+    """One note. Samples are (capture time, approach progress, doubt)."""
+
+    x: float
+    y: float
+    born_ms: float = 0.0
+    last_seen_ms: float = 0.0
+    samples: list[tuple[float, float, float]] = field(default_factory=list)
+    slider_votes: float = 0.0
+    hidden_votes: float = 0.0
+    hit_ms: float | None = None
+    error_ms: float = np.inf  # Expected error of the hit time.
+    nudge_ms: float = 0.0  # Correction from the beat of the music.
+    done_ms: float | None = None  # When it was pressed or given up.
+    attempts: int = 1
+    sightings: deque[bool] = field(default_factory=lambda: deque(maxlen=12))
+
+    @property
+    def done(self) -> bool:
+        return self.done_ms is not None
+
+    @property
+    def presence(self) -> float:
+        """In how many of the latest frames it was seen."""
+        return sum(self.sightings) / max(1, len(self.sightings))
+
+    @property
+    def is_slider(self) -> bool:
+        return self.slider_votes > 0
+
+    @property
+    def due_ms(self) -> float:
+        """When to press, or never while the hit time is unknown."""
+        return np.inf if self.hit_ms is None else self.hit_ms + self.nudge_ms
+
+
+class HitTracker:
+    """Associate heads across frames and predict when each must be hit."""
+
+    def __init__(self, tracking: Tracking | None = None):
+        self.tracking = tracking or Tracking()
+        self.tracks: list[Track] = []
+        self.rate: float | None = None  # Approach progress lost per ms.
+        self._rate_error = 0.2
+        self._radii: deque[float] = deque(maxlen=200)
+        # Of notes that left: seen up to the hit, and cut short by HD.
+        self._slopes: tuple[deque[Slope], deque[Slope]] = (
+            deque(maxlen=60),
+            deque(maxlen=60),
+        )
+
+    def update(self, now_ms: float, heads: list[Detection]) -> list[Track]:
+        """Add one frame and return tracks ordered by predicted hit time."""
+        for track, head in self._pair(now_ms, heads):
+            self._measure(track, head, now_ms)
+            self._radii.append(head.radius)
+        for track in self.tracks:
+            seen = track.last_seen_ms == now_ms
+            if seen or not self._faded(track, now_ms):
+                track.sightings.append(seen)
+            self._try_again(track, now_ms)
+        self._fit_rate()
+        if self.rate is not None:
+            for track in self.tracks:
+                self._predict(track, self.rate)
+        self._forget(now_ms)
+        ready = [
+            track
+            for track in self.tracks
+            if not track.done
+            and self._in_play(track, now_ms)
+            and self._believed(track)
+            and not self._already_hit(track)
+        ]
+        return self._without_ghosts(ready)
+
+    @property
+    def radius(self) -> float:
+        """The circle size of this map in frame pixels, as far as seen."""
+        return float(np.median(self._radii)) if self._radii else 18.0
+
+    def _faded(self, track: Track, now_ms: float) -> bool:
+        """Whether HD or FL explains that this note is out of sight."""
+        limits = self.tracking
+        if not track.samples or now_ms > track.due_ms + limits.overdue_ms:
+            return False
+        known = len(track.samples) >= (limits.remember_after or np.inf)
+        known = known and not self._lit(track, now_ms)
+        near = track.samples[-1][1] < limits.fades_below
+        return known or (track.hidden_votes > 0 and near)
+
+    def _lit(self, track: Track, now_ms: float) -> bool:
+        """With FL: the light is right here, so the note should be seen."""
+        return any(
+            other.last_seen_ms == now_ms
+            and np.hypot(other.x - track.x, other.y - track.y)
+            < self.tracking.crowd_px
+            for other in self.tracks
+            if other is not track
+        )
+
+    def _in_play(self, track: Track, now_ms: float) -> bool:
+        """Still on screen a moment ago, or invisible for a good reason."""
+        unseen = now_ms - track.last_seen_ms
+        return unseen < self.tracking.gone_ms or self._faded(track, now_ms)
+
+    def _try_again(self, track: Track, now_ms: float) -> None:
+        """A note that still stands was not hit, and blocks the next ones."""
+        limits = self.tracking
+        if track.done_ms is None or track.last_seen_ms != now_ms:
+            return
+        if track.hidden_votes > 0:  # It vanished long ago; this is an effect.
+            return
+        overdue = now_ms - track.done_ms > limits.leaving_ms
+        if overdue and track.attempts < limits.attempts:
+            track.done_ms = None
+            track.attempts += 1
+
+    def _believed(self, track: Track) -> bool:
+        enough = len(track.samples) >= self.tracking.confirm
+        steady = track.presence >= self.tracking.presence
+        return enough and steady and track.hit_ms is not None
+
+    def _without_ghosts(self, tracks: list[Track]) -> list[Track]:
+        """Of tracks that cannot both be real, keep the surest; by time."""
+        kept: list[Track] = []
+        for track in sorted(tracks, key=lambda t: t.error_ms):
+            if not any(self._clash(track, other) for other in kept):
+                kept.append(track)
+        return sorted(kept, key=lambda t: t.due_ms)
+
+    def _clash(self, a: Track, b: Track) -> bool:
+        limits = self.tracking
+        apart = abs(a.due_ms - b.due_ms)
+        if apart < limits.same_ms:
+            return True
+        crowded = np.hypot(a.x - b.x, a.y - b.y) < limits.crowd_px
+        unsure = 2 * float(np.hypot(a.error_ms, b.error_ms))
+        return bool(crowded and apart < min(unsure, 2 * limits.same_ms))
+
+    def _already_hit(self, track: Track) -> bool:
+        """Whether this is a second track of a note that was just pressed."""
+        return any(
+            other.done_ms is not None
+            and np.hypot(track.x - other.x, track.y - other.y)
+            < self.tracking.match_px
+            and track.due_ms - other.done_ms < self.tracking.again_ms
+            and track.last_seen_ms - other.done_ms < self.tracking.leaving_ms
+            for other in self.tracks
+        )
+
+    def _pair(self, now_ms, heads) -> list[tuple[Track, Detection]]:
+        """Match heads to tracks, closest pairs first; open new tracks."""
+        costs = sorted(
+            (cost, h, t)
+            for h, head in enumerate(heads)
+            for t, track in enumerate(self.tracks)
+            if (cost := self._cost(track, head, now_ms)) < np.inf
+        )
+        pairs, used_heads, used_tracks = [], set(), set()
+        for _, h, t in costs:
+            if h not in used_heads and t not in used_tracks:
+                used_heads.add(h)
+                used_tracks.add(t)
+                pairs.append((self.tracks[t], heads[h]))
+        for h, head in enumerate(heads):
+            if h not in used_heads:
+                track = Track(head.x, head.y, now_ms, now_ms)
+                self.tracks.append(track)
+                pairs.append((track, head))
+        return pairs
+
+    def _cost(self, track: Track, head: Detection, now_ms) -> float:
+        limits = self.tracking
+        distance = float(np.hypot(track.x - head.x, track.y - head.y))
+        leaving = track.done_ms is not None
+        gone = leaving and now_ms - track.done_ms > 2 * limits.leaving_ms
+        reach = limits.leaving_px if leaving else limits.match_px
+        if distance >= reach or gone:
+            return np.inf
+        # Until the rate is known, the approach may not jump instead.
+        rate = self.rate or 1 / UNKNOWN_PREEMPT_MS
+        ahead = max(0.0, head.approach) / rate
+        gap = abs(ahead - self._expected(track, now_ms, rate))
+        # The next note of a stack must not pass for the one just pressed, or
+        # for one that HD already took away.
+        unseen = now_ms - track.last_seen_ms > limits.gone_ms
+        vanished = unseen and self._faded(track, now_ms)
+        near = limits.same_ms if vanished else limits.match_ms
+        near = limits.leaving_match_ms if leaving else near
+        # The same reading error means more milliseconds at a low AR.
+        doubt = limits.match_doubt * head.doubt / rate
+        allowed = near + limits.match_share * ahead + doubt
+        return distance / reach + gap / allowed if gap < allowed else np.inf
+
+    @staticmethod
+    def _expected(track: Track, now_ms: float, rate: float) -> float:
+        """Milliseconds to the hit going by the latest readings only.
+
+        Not by `hit_ms`: a wrong rate would then break every track into
+        pieces too short to correct it. A note left standing stays at zero.
+        """
+        latest = track.samples[-5:]
+        ahead = [t + max(0.0, a) / rate for t, a, _ in latest]
+        return max(0.0, sum(ahead) / len(ahead) - now_ms)
+
+    @staticmethod
+    def _measure(track: Track, head: Detection, now_ms):
+        track.last_seen_ms = now_ms
+        if track.done:
+            return
+        blend = 1 / min(8, len(track.samples) + 1)
+        track.x += (head.x - track.x) * blend
+        track.y += (head.y - track.y) * blend
+        track.slider_votes += 1 if head.is_slider else -1
+        track.hidden_votes += 1 if head.hidden else -1
+        overdue = track.hit_ms is not None and now_ms > track.hit_ms
+        if not overdue:  # Later readings say nothing.
+            track.samples.append((now_ms, head.approach, head.doubt))
+            del track.samples[:-160]
+
+    def _forget(self, now_ms):
+        kept = []
+        for track in self.tracks:
+            recent = now_ms - track.last_seen_ms < self.tracking.stale_ms
+            waiting = not track.done and self._faded(track, now_ms)
+            if recent or waiting:
+                kept.append(track)
+            elif (slope := self._slope(track)) is not None:
+                self._slopes[track.hidden_votes > 0].append(slope)
+        self.tracks = kept
+
+    @staticmethod
+    def _slope(track) -> Slope | None:
+        """How fast one track's approach falls, and how much to trust it."""
+        if len(track.samples) < 4:
+            return None
+        t, a, doubt = np.array(track.samples).T
+        weight = 1 / (0.01 + doubt) ** 2
+        t = t - np.average(t, weights=weight)
+        spread = float((weight * t**2).sum())
+        if t[-1] - t[0] < 60 or spread <= 0:
+            return None
+        a = a - np.average(a, weights=weight)
+        slope = -float((weight * t * a).sum()) / spread
+        return slope, min(spread, MOST_WEIGHT)
+
+    def _fit_rate(self):
+        # Every object in a map shares one approach rate, so slopes are pooled.
+        found: tuple[list[Slope], list[Slope]] = ([], [])
+        for track in self.tracks:
+            if (slope := self._slope(track)) is not None:
+                found[track.hidden_votes > 0].append(slope)
+        whole, cut = (
+            sorted(s for s in [*old, *new] if RATES[0] < s[0] < RATES[1])
+            for old, new in zip(self._slopes, found, strict=True)
+        )
+        # HD shows only the first half of an approach, which makes it seem
+        # slow. It spares the first note of a map, and one is enough.
+        enough = sum(weight for _, weight in whole) >= MOST_WEIGHT / 2
+        if pooled := whole if enough else sorted([*whole, *cut]):
+            slopes, weights = np.array(pooled).T
+            total = np.cumsum(weights)
+            self.rate = float(slopes[np.searchsorted(total, total[-1] / 2)])
+            # A rate that rests on one or two notes may be far off.
+            notes = total[-1] / MOST_WEIGHT
+            self._rate_error = self.tracking.rate_error + 0.2 / (1 + notes)
+
+    def _predict(self, track: Track, rate: float):
+        """Fit the falling approach and find where it reaches zero.
+
+        The line is a = level - slope * (t - now), with the shared rate as
+        prior knowledge about the slope. A long track thus corrects a wrong
+        rate, while a new one relies on it.
+        """
+        if len(track.samples) < 2:
+            return
+        now = track.samples[-1][0]
+        t, a, doubt = np.array(track.samples).T
+        t, a = now - t, np.maximum(a, 0)
+        limits = self.tracking
+        variance = (
+            doubt**2
+            + (limits.reading_error * a) ** 2
+            + (limits.floor_ms * rate) ** 2
+        )
+        # Neighbouring frames repeat each other's errors: count few of them.
+        weight = 1 / (4 * variance)
+        cut = track.hidden_votes > 0
+        rate_error = limits.cut_rate_error if cut else self._rate_error
+        estimates = a - rate * t
+        centre = np.median(estimates[-12:])
+        far = np.abs(estimates - centre) > np.maximum(
+            12 * rate, 3 * np.sqrt(variance) + 3 * rate_error * rate * t
+        )
+        if not far.all():
+            weight[far] = 0
+        prior = 1 / (rate_error * rate) ** 2
+        total, first = weight.sum(), (weight * t).sum()
+        second = (weight * t * t).sum() + prior
+        above, across = (weight * a).sum(), (weight * t * a).sum()
+        across += prior * rate
+        scale = total * second - first**2
+        level = (second * above - first * across) / scale
+        slope = (total * across - first * above) / scale
+        slope = float(np.clip(slope, 0.6 * rate, 1.6 * rate))
+        ahead = max(0.0, float(level)) / slope
+        track.hit_ms = now + ahead
+        spread = second + 2 * ahead * first + ahead**2 * total
+        track.error_ms = float(np.sqrt(spread / scale)) / slope

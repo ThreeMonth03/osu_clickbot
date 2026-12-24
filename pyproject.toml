@@ -1,0 +1,69 @@
+[project]
+name = "osu-vision-lab"
+version = "0.2.0"
+description = "Pixel-only osu!lazer perception and planning, observation only"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy", "opencv-python-headless", "torch"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--strict-config --strict-markers --import-mode=importlib -p no:cacheprovider"
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.basedpyright]
+include = ["src", "scripts"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+extraPaths = ["src"]
+# The capture half runs on Windows and the inference half on Linux.
+pythonPlatform = "All"
+
+[tool.importlinter]
+root_package = "osu_vision"
+
+[[tool.importlinter.contracts]]
+id = "pixels-only"
+name = "Live code never reads beatmaps, labels or training code"
+type = "forbidden"
+source_modules = [
+    "osu_vision.capture",
+    "osu_vision.control",
+    "osu_vision.perception",
+    "osu_vision.transport",
+    "osu_vision.commands.capture",
+    "osu_vision.commands.receive",
+    "osu_vision.commands.shadow",
+]
+forbidden_modules = [
+    "osu_vision.datasets",
+    "osu_vision.evaluation",
+    "osu_vision.training",
+]
+
+[[tool.importlinter.contracts]]
+id = "pure-decisions"
+name = "Perception and control know nothing about windows or sockets"
+type = "forbidden"
+source_modules = ["osu_vision.control", "osu_vision.perception"]
+forbidden_modules = ["osu_vision.capture", "osu_vision.transport"]
+
+[[tool.importlinter.contracts]]
+id = "layers"
+name = "Commands use the domains, offline code uses live code"
+type = "layers"
+containers = ["osu_vision"]
+layers = [
+    "commands",
+    "training | evaluation",
+    "datasets",
+    "control | capture",
+    "transport",
+    "perception",
+    "frame | paths | stats | workers",
+]

@@ -1,0 +1,73 @@
+# osu vision lab
+
+看畫面打 osu!lazer 的 AI，可以再聽音樂節拍。它會找出物件、預測點擊時機，並規劃平滑的游標軌跡。
+
+**目前只觀察，不操作遊戲。** 專案沒有任何滑鼠或鍵盤執行器，也還沒有實際遊玩成績。實驗只使用隔離、未登入的 osu!lazer（`%USERPROFILE%\osu-ai-lab\lazer`）。
+
+## 運作方式
+
+```text
+Windows 擷取視窗 → 256×192 畫面 → CNN 找物件 → 追蹤縮圈、推算時機 → 規劃游標與按鍵（只輸出資料）
+        └ 遊戲聲音 → 鼓點 → 節拍 ─────────────────┘ 微調時機（可關閉）
+```
+
+模型與測試結果見 [docs/detector.md](docs/detector.md)。
+
+## 使用
+
+所有功能都是同一個入口的子指令，不加參數會列出全部：
+
+```bash
+.venv/bin/python scripts/osu_lab.py
+```
+
+### 觀察遊戲
+
+在隔離版選好譜面，按 `F1` 開啟模組選單並選 Autoplay，按 `Enter` 開始。畫面上方要出現「Watching Autoplay」。再於 Windows PowerShell 執行：
+
+```powershell
+$repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
+& "$env:USERPROFILE\osu-ai-lab\.venv\Scripts\python.exe" "$repo\scripts\osu_lab.py" shadow --transport direct --seconds 20
+```
+
+加上 `--no-sound` 就只看畫面。遊戲要在前景；預設等待 30 秒。視窗失去焦點、移動或改變大小就會停止。結果在 `artifacts/runs/<時間>/`。加上 `--record` 會把原始畫面存到 `data/captured/<時間>/`。
+
+### 訓練
+
+```bash
+.venv/bin/python scripts/osu_lab.py train --output artifacts/models/<名稱>.pt
+```
+
+**中途可以隨時關機。** 進度每分鐘存一次，並保留前一份。再執行同一行指令就會接著練，結果和沒中斷一樣。訓練完會自動校準讀數，然後刪掉進度檔。RTX 2060 練完整一次約 105 分鐘。加上 `--from <模型>` 可以從現有模型接著改進，不必從頭練。
+
+練習譜由程式產生，涵蓋跳躍、連打、技術、疊圖、滑條與混合。新的 Auto 錄影要先標記：
+
+```bash
+.venv/bin/python scripts/osu_lab.py label <錄影名稱>
+```
+
+### 評估
+
+```bash
+.venv/bin/python scripts/osu_lab.py evaluate exam --seed 7            # 模擬考：各類譜面與模組
+.venv/bin/python scripts/osu_lab.py evaluate exam --rhythm sound      # 加上聲音
+.venv/bin/python scripts/osu_lab.py evaluate recordings               # 真實錄影
+```
+
+模擬考會真的「玩」一場模擬遊戲：沒打到的圓圈會留在畫面上，按錯也會影響下一顆。預設一律用 OD10、HP10 判定，可用 `--od` 與 `--hp` 放寬。**它不是遊玩成績。**
+
+## 開發
+
+```bash
+make check                  # 全部檢查，平行執行
+make check LANES="lint tests"
+make format
+```
+
+| 文件 | 內容 |
+|---|---|
+| [docs/layout.md](docs/layout.md) | 目錄用途，新檔案放哪裡 |
+| [STYLE.md](STYLE.md) | 寫法與每項檢查 |
+| [SECURITY.md](SECURITY.md) | 帳號、個人資料與外部檔案的規則 |
+| [docs/detector.md](docs/detector.md) | 現行模型、結果與限制 |
+| [docs/measurements/](docs/measurements/) | 有日期的效能量測 |

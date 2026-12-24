@@ -1,0 +1,5 @@
+# DXGI geometry adapter tested against this release.
+dxcam==0.3.0
+numpy==2.5.3
+opencv-python==5.0.0.93
+comtypes==1.4.16

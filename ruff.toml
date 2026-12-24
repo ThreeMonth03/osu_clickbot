@@ -1,0 +1,62 @@
+# The depositarAI rule set, for the Ruff version in dependencies/lint/uv.lock.
+line-length = 79
+indent-width = 4
+target-version = "py312"
+
+[lint]
+# These related rules stay off, as in depositarAI:
+# ARG002, ARG005: overrides and callbacks keep the signature of their caller.
+# TRY003, TRY301: one handler turns every error into one reported result.
+# UP046, UP047: the rewrite can change behavior.
+select = [
+    "E4", "E7", "E9", "F", "E501", "B", "C90", "PIE",
+    "I", "RUF100", "C4", "RET", "ARG001", "ARG003", "ARG004",
+    "BLE", "DTZ", "PLE", "PGH004", "RUF006", "RUF008", "RUF012", "RUF024",
+    "LOG004", "LOG014", "G101", "N804", "N805", "N818", "PERF401",
+    "PLR0913",
+    "PLW0120", "PLW0127", "PLW0128", "PLW0129", "PLW0133", "PLW0177",
+    "PLW0211", "PLW0245", "PLW0406", "PLW0602", "PLW0604", "PLW0642",
+    "PLW0711", "PLW1501", "PLW1507", "PLW1508", "PLW1509", "PLW2101",
+    "PTH1", "PTH20", "PTH21",
+    "SIM",
+    "TRY002", "TRY201", "TRY203", "TRY300", "TRY400", "TRY401",
+    "UP00", "UP01", "UP02", "UP030", "UP032", "UP033", "UP035", "UP036",
+    "UP037", "UP039", "UP041", "UP043", "UP044", "UP045", "UP049", "UP050",
+    # Security: code injection, shell use, unbounded requests and SQL.
+    "S102", "S113", "S307", "S602", "S604", "S605", "S608",
+    # Added here: listening on every interface, pickles, YAML and unpacking.
+    # PyTorch loads weights only by default since 2.6.
+    "S104", "S202", "S301", "S302", "S506",
+    # Added here: modules that could move the mouse or press keys.
+    "TID251",
+]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-args = 7
+
+[lint.isort]
+known-first-party = ["osu_vision", "tests"]
+
+# Observation only: no input executor exists until one is explicitly approved.
+# ctypes can reach SendInput, so only the read-only adapters may use it.
+[lint.flake8-tidy-imports.banned-api]
+ctypes.msg = "Native calls stay in capture/windows.py, nvidia.py and sound.py."
+keyboard.msg = "Input control is not approved for this project."
+mouse.msg = "Input control is not approved for this project."
+pyautogui.msg = "Input control is not approved for this project."
+pydirectinput.msg = "Input control is not approved for this project."
+pynput.msg = "Input control is not approved for this project."
+win32api.msg = "Input control is not approved for this project."
+
+[lint.per-file-ignores]
+"src/osu_vision/capture/windows.py" = ["TID251"]
+"src/osu_vision/capture/nvidia.py" = ["TID251"]
+"src/osu_vision/capture/sound.py" = ["TID251"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

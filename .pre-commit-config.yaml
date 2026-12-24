@@ -1,0 +1,14 @@
+# The hooks call the project's own check, so there is no second Ruff pin.
+repos:
+  - repo: local
+    hooks:
+      - id: lint
+        name: Ruff lint and format
+        entry: bash scripts/ci/check.sh lint
+        language: system
+        pass_filenames: false
+      - id: secrets
+        name: Secrets and personal paths
+        entry: bash scripts/ci/check.sh secrets
+        language: system
+        pass_filenames: false
