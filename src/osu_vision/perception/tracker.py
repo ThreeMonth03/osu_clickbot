@@ -31,6 +31,12 @@ class Slope(NamedTuple):
     radius: float  # Of the note: what is not one has another size.
 
 
+def _middle(slopes: list[Slope]) -> float:
+    """The weighted median of sorted slopes."""
+    total = np.cumsum([slope.weight for slope in slopes])
+    return slopes[np.searchsorted(total, total[-1] / 2)].per_ms
+
+
 @dataclass(frozen=True)
 class Tracking:
     """Limits for deciding that two readings show the same note."""
@@ -65,6 +71,8 @@ class Tracking:
     # what looks like a note inside a spinner is smaller.
     size_error: float = 0.04
     fewest_sizes: int = 3  # Notes until their size counts as known.
+    fewest_cut: int = 8  # Notes with HD that may overrule the first one.
+    cut_slowness: float = 0.93  # They never seemed faster than this shows.
     # The cursor waits on a note before the press, and hides one this small.
     tiny_px: float = 7.5
     covered_ms: float = 120.0
@@ -389,11 +397,14 @@ class HitTracker:
         # slow. It spares the first note of a map, and one is enough.
         enough = sum(slope.weight for slope in whole) >= MOST_WEIGHT / 2
         if pooled := whole if enough else sorted([*whole, *cut]):
-            slopes, weights, _ = np.array(pooled).T
-            total = np.cumsum(weights)
-            self.rate = float(slopes[np.searchsorted(total, total[-1] / 2)])
+            if len(cut) >= self.tracking.fewest_cut:
+                # Seeming slow is one thing, but nothing makes notes seem fast:
+                # the one that was seen to the end was read wrongly.
+                seeming = self.tracking.cut_slowness * _middle(cut)
+                pooled = cut if _middle(pooled) < seeming else pooled
+            self.rate = _middle(pooled)
             # A rate that rests on one or two notes may be far off.
-            notes = total[-1] / MOST_WEIGHT
+            notes = sum(slope.weight for slope in pooled) / MOST_WEIGHT
             self._rate_error = self.tracking.rate_error + 0.2 / (1 + notes)
 
     def _predict(self, track: Track, rate: float):

@@ -26,7 +26,8 @@ class MotionLimits:
     acceleration_px_ms2: float = 0.25
 
 
-def _shorten(vector: complex, longest: float) -> complex:
+def shorten(vector: complex, longest: float) -> complex:
+    """The same direction, but no longer than this."""
     length = abs(vector)
     return vector if length <= longest else vector * (longest / length)
 
@@ -69,15 +70,35 @@ class Motion:
         wanted = self._planned_velocity(
             goal, goal_velocity, horizon, elapsed_ms
         )
-        wanted = _shorten(wanted, self._stoppable(goal, goal_velocity))
-        change = _shorten(
+        wanted = self._not_away(wanted, goal, goal_velocity)
+        wanted = shorten(wanted, self._stoppable(goal, goal_velocity))
+        change = shorten(
             wanted - self.velocity,
             self.limits.acceleration_px_ms2 * elapsed_ms,
         )
         previous = self.velocity
-        self.velocity = _shorten(previous + change, self.limits.speed_px_ms)
+        self.velocity = shorten(previous + change, self.limits.speed_px_ms)
         self.acceleration = (self.velocity - previous) / elapsed_ms
         self.position += (previous + self.velocity) / 2 * elapsed_ms
+
+    def _not_away(
+        self, wanted: complex, goal: complex, goal_velocity: complex
+    ) -> complex:
+        """Let go of any plan to speed up away from the goal.
+
+        A plan goes on with the force of the moment. Braking hard on one note
+        would throw the cursor far back when the next one is not due for long,
+        and catching up from there would need to brake as hard again.
+        """
+        gap = self.position - goal
+        if not gap:
+            return wanted
+        away = gap / abs(gap)
+        speeds = [
+            (velocity * away.conjugate()).real
+            for velocity in (wanted, self.velocity, goal_velocity)
+        ]
+        return wanted - away * max(0.0, speeds[0] - max(0.0, *speeds[1:]))
 
     def _stoppable(self, goal: complex, goal_velocity: complex) -> float:
         """The fastest speed that still lets the cursor stop at the goal.

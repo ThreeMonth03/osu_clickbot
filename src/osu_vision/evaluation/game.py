@@ -23,6 +23,7 @@ from osu_vision.frame import CENTRE_X, CENTRE_Y
 CENTRE = np.array([CENTRE_X, CENTRE_Y])
 GREAT, OK, MEH, MISS, WAITING = 300, 100, 50, 0, -1
 TOO_EARLY_MS = 400.0  # A press before this is ignored, not a miss.
+TAIL = 150  # What a kept slider end adds, as in lazer.
 FOLLOW_RADII = 2.4
 TAIL_EARLY_MS = 36.0  # Letting go this long before the end is fine.
 # FL: the light gets smaller at a combo of 100 and of 200.
@@ -217,12 +218,15 @@ class Game:
             if self.chart.objects[i].kind != SPINNER
         ]
         results = self.results[heads]
+        tails = [i for i in heads if self.chart.objects[i].kind == SLIDER]
+        kept = sum(self.holds.get(i, _Hold()).tail_kept for i in tails)
         errors = self.errors[heads]
         errors = errors[np.isfinite(errors)]
-        total = max(1, len(results))
+        most = GREAT * len(results) + TAIL * len(tails)
         return {
             "notes": len(results),
-            "accuracy": float(results.sum() / (GREAT * total)),
+            "accuracy": float(results.sum() + TAIL * kept) / max(1, most),
+            "tails_missed": len(tails) - kept,
             "great": int((results == GREAT).sum()),
             "ok": int((results == OK).sum()),
             "meh": int((results == MEH).sum()),
