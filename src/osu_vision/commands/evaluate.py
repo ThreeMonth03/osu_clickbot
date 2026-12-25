@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from osu_vision.evaluation.exam import CASES, Rig, sit
+from osu_vision.evaluation.exam import CASES, Rig, library_cases, sit
 from osu_vision.evaluation.recordings import score_recordings
 from osu_vision.paths import DETECTOR
 
@@ -50,10 +50,11 @@ def _exam(args) -> dict:
         drain_rate=args.hp,
     )
     results = []
-    for _, result in sit(CASES, [rig], args.workers):
+    cases = CASES if args.paper == "practice" else library_cases()
+    for _, result in sit(cases, [rig], args.workers):
         results.append(result)
         print(
-            f"{result['case']:18s} {100 * result['accuracy']:5.1f}%"
+            f"{result['case']:32s} {100 * result['accuracy']:5.1f}%"
             f"  miss {result['miss']:3d}/{result['notes']:<3d}"
             f"  error {result['error_median_ms']:+5.1f}"
             f" ± {result['error_spread_ms']:4.1f} ms"
@@ -63,10 +64,10 @@ def _exam(args) -> dict:
     mean = float(np.mean([r["accuracy"] for r in results]))
     survived = sum(r["failed_ms"] is None for r in results)
     print(
-        f"{'mean':18s} {100 * mean:5.1f}%"
-        f"  survived {survived}/{len(results)} at HP {rig.drain_rate:g}"
+        f"{'mean':32s} {100 * mean:5.1f}%  survived {survived}/{len(results)}"
     )
     settings = {**asdict(rig), "checkpoint": args.checkpoint.name}
+    settings["paper"] = args.paper
     return {"rig": settings, "mean_accuracy": mean, "results": results}
 
 
@@ -83,6 +84,12 @@ def main(arguments: list[str]) -> None:
     )
     parser.add_argument(
         "--workers", type=int, default=8, help="Games at the same time"
+    )
+    parser.add_argument(
+        "--paper",
+        choices=("practice", "library"),
+        default="practice",
+        help="Generated charts at OD 10 and HP 10, or real ones as they are",
     )
     parser.add_argument("--seconds", type=float, default=Rig.seconds)
     parser.add_argument(

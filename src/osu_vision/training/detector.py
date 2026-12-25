@@ -3,9 +3,9 @@
 The run is a fixed sequence of chunks, each drawn from its own seed, so it can
 stop at any time and continue exactly where the last checkpoint left it.
 
-Held out: the seeds of the exam, the charts of the 39804 beatmap set, and of
-the recordings everything TRAINED_SHARE does not list. The final weight
-average is saved without checkpoint selection.
+Held out: the seeds of the exam, every chart that `library.json` does not list
+for training, and of the recordings everything TRAINED_SHARE does not list.
+The final weight average is saved without checkpoint selection.
 """
 
 from __future__ import annotations
@@ -25,15 +25,15 @@ import torch
 from torch.optim import swa_utils
 
 from osu_vision.datasets.autolabel import hide_cursor, load_recording
-from osu_vision.datasets.beatmap import load_archive
 from osu_vision.datasets.clips import (
     SECONDS_PER_CHART,
     WanderingCursor,
     sample_clips,
 )
+from osu_vision.datasets.library import EXAM, TRAINING, draw, entries
 from osu_vision.datasets.recordings import TRAINED_SHARE, recording_labels
 from osu_vision.datasets.style import PREEMPT_RANGE_MS, RADIUS_RANGE
-from osu_vision.paths import BEATMAPS, CAPTURED, CHECKPOINTS
+from osu_vision.paths import CAPTURED, CHECKPOINTS
 from osu_vision.perception.detector import (
     ObjectDetector,
     Shape,
@@ -46,7 +46,7 @@ from osu_vision.training import checkpoint
 from osu_vision.training.calibration import calibrate
 from osu_vision.workers import worker_pool
 
-TRAIN_SETS, HELD_OUT_SETS = ("163112", "859783"), ("39804",)
+CHARTS_PER_CHUNK = 16  # Reading all of them would take longer than drawing.
 HELD_OUT_SEED, HELD_OUT_CHUNKS = 900_000, 4
 CALIBRATION_SEED, CALIBRATION_CHUNKS = 800_000, 16
 
@@ -69,11 +69,11 @@ class Settings:
     shape: Shape = field(default_factory=Shape)
 
 
-def render_chunk(job: tuple[tuple[str, ...], int, int]) -> Arrays:
-    sets, count, seed = job
+def render_chunk(job: tuple[str, int, int]) -> Arrays:
+    part, count, seed = job
     cv2.setNumThreads(1)
-    charts = [c for s in sets for c in load_archive(BEATMAPS / f"{s}.osz")]
-    clips = sample_clips(charts, count, np.random.default_rng(seed))
+    rng = np.random.default_rng(seed)
+    clips = sample_clips(draw(part, CHARTS_PER_CHUNK, rng), count, rng)
     return (
         np.stack([clip.pixels for clip in clips]),
         np.stack([clip.labels.target for clip in clips]).astype(np.float16),
@@ -280,7 +280,7 @@ def chunk_stream(pool, settings: Settings, first: int) -> Iterator[Arrays]:
     """Fresh chunks in order, a few prepared ahead of time."""
     waiting: deque = deque()
     for number in range(first, settings.chunks):
-        job = (TRAIN_SETS, settings.chunk, 1000 + number)
+        job = (TRAINING, settings.chunk, 1000 + number)
         waiting.append(pool.submit(render_chunk, job))
         if len(waiting) > settings.workers + 2:
             yield waiting.popleft().result()
@@ -356,7 +356,7 @@ def train(output: Path, settings: Settings) -> bool:
         held = pool.map(
             render_chunk,
             [
-                (HELD_OUT_SETS, settings.chunk, HELD_OUT_SEED + i)
+                (EXAM, settings.chunk, HELD_OUT_SEED + i)
                 for i in range(HELD_OUT_CHUNKS)
             ],
         )
@@ -384,10 +384,10 @@ def train(output: Path, settings: Settings) -> bool:
     return True
 
 
-def calibration_jobs(clips: int) -> list[tuple[tuple[str, ...], int, int]]:
+def calibration_jobs(clips: int) -> list[tuple[str, int, int]]:
     """Pictures of the training charts at moments no chunk has shown."""
     return [
-        (TRAIN_SETS, clips, CALIBRATION_SEED + i)
+        (TRAINING, clips, CALIBRATION_SEED + i)
         for i in range(CALIBRATION_CHUNKS)
     ]
 
@@ -399,8 +399,7 @@ def write_report(output: Path, trainer: Trainer) -> None:
         "seconds_per_chart": SECONDS_PER_CHART,
         "preempt_range_ms": PREEMPT_RANGE_MS,
         "radius_range_osu_px": RADIUS_RANGE,
-        "train_sets": TRAIN_SETS,
-        "held_out_sets": HELD_OUT_SETS,
+        "training_charts": [entry.map for entry in entries(TRAINING)],
         "recording_share_trained": TRAINED_SHARE,
         "history": trainer.history,
         "elapsed_s": trainer.elapsed_s,

@@ -22,6 +22,7 @@
 ## 外部檔案與網路
 
 - 下載的譜面視為不可信：只在記憶體中讀 `.osu`，單檔上限 8 MB，不解壓到磁碟。
+- `charts` 只從 osu.direct 下載 `library.json` 列出的譜面文字檔，不含歌曲。校驗碼不符就不存檔。
 - 模型檔用 `weights_only=True` 載入，NumPy 不開啟 pickle。
 - 傳輸只接受本機或私有 IPv4，預設只綁 loopback；訊息有長度上限，不使用 pickle。
 - 每次觀察或遊玩最長 600 秒，會自己結束。

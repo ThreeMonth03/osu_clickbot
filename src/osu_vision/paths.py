@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BEATMAPS = ROOT / "data/beatmaps"
+CHARTS = ROOT / "data/charts"
 CALIBRATION = ROOT / "data/calibration"
 CAPTURED = ROOT / "data/captured"
 LABELED = ROOT / "data/labeled"

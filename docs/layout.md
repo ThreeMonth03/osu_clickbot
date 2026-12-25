@@ -22,7 +22,7 @@ osu_clickbot/
 ├── tests/                  對應 src/osu_vision 的領域
 ├── dependencies/           執行環境與檢查工具的鎖定版本
 ├── docs/
-├── data/                   不進 Git：beatmaps、calibration、captured、labeled
+├── data/                   不進 Git：beatmaps、calibration、captured、charts、goal、labeled
 └── artifacts/              不進 Git：models、checkpoints、reports、previews、runs、archive
 ```
 
@@ -34,6 +34,7 @@ osu_clickbot/
 | 即時判斷會用到的程式 | `perception/` 或 `control/` |
 | 會讀譜面的程式 | `datasets/`、`training/` 或 `evaluation/` |
 | Windows API | 唯讀的放 `capture/windows.py`、`capture/nvidia.py` 或 `capture/sound.py`；送出輸入的只有 `play/keys.py` |
+| 新的真實譜面 | `datasets/library.json`；同一首歌只能出現在一個用途 |
 | 新的譜面類型 | `datasets/patterns.py`，並在 `evaluation/exam.py` 加考題 |
 | 訓練進度 | `artifacts/checkpoints`；訓練程式自己管理 |
 | 路徑 | `paths.py`，不在別處拼字串 |

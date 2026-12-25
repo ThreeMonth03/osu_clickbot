@@ -49,6 +49,14 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 
 ### 訓練
 
+第一次要先下載真實譜面（約 270 張的文字檔，不含歌曲）：
+
+```bash
+.venv/bin/python scripts/osu_lab.py charts
+```
+
+再開始訓練：
+
 ```bash
 .venv/bin/python scripts/osu_lab.py train --output artifacts/models/<名稱>.pt
 ```
@@ -66,6 +74,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 ```bash
 .venv/bin/python scripts/osu_lab.py evaluate exam --seed 7            # 模擬考：各類譜面與模組
 .venv/bin/python scripts/osu_lab.py evaluate exam --rhythm sound      # 加上聲音
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper library     # 模擬考：30 張沒練過的真實譜面
 .venv/bin/python scripts/osu_lab.py evaluate recordings               # 真實錄影
 ```
 

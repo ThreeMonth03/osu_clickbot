@@ -37,7 +37,9 @@ published() { git ls-files -z --cached --others --exclude-standard; }
 
 lane_secrets() {
   local found
-  found=$(published | grep -zv '^dependencies/lint/uv.lock$' |
+  # Both lists hold a checksum in every entry, and nothing secret.
+  local checksums='^(dependencies/lint/uv.lock|src/osu_vision/datasets/library.json)$'
+  found=$(published | grep -zvE "$checksums" |
     xargs -0 uv run --project dependencies/lint --frozen --quiet \
       detect-secrets-hook) || {
     echo "$found"

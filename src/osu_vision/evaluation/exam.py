@@ -21,6 +21,7 @@ from osu_vision.control.command import Command
 from osu_vision.control.controller import CENTRE, Controller
 from osu_vision.control.pilot import Pilot
 from osu_vision.datasets.beatmap import Chart, load_archive
+from osu_vision.datasets.library import EXAM, entries, read
 from osu_vision.datasets.mods import split_mods, with_mods
 from osu_vision.datasets.music import drum_onsets, song_onsets
 from osu_vision.datasets.patterns import (
@@ -47,7 +48,10 @@ HELD_OUT_ARCHIVE = "39804"
 
 @dataclass(frozen=True)
 class Case:
-    """One chart to play. `source` is a family, or a held-out difficulty."""
+    """One chart to play.
+
+    `source` is a family, a held-out difficulty, or #map of the library.
+    """
 
     name: str
     source: str
@@ -133,16 +137,51 @@ CASES = (
 )
 
 
-def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
-    chart = replace(
-        _notes(case, rig, rng),
-        overall_difficulty=rig.overall_difficulty,
-        drain_rate=rig.drain_rate,
+LIBRARY_MODS = "HD", "HR", "DT"  # In turn, on top of a run without any.
+
+
+def library_cases() -> tuple[Case, ...]:
+    """Real charts of every difficulty, each once as it is and once modded."""
+    listed = entries(EXAM)
+    return tuple(
+        Case(
+            f"{entry.stars:.1f} {entry.name[:24]}{'+' + mods if mods else ''}",
+            f"#{entry.map}",
+            mods=mods,
+        )
+        for index, entry in enumerate(listed)
+        for mods in ("", LIBRARY_MODS[index % len(LIBRARY_MODS)])
     )
+
+
+def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
+    chart = _notes(case, rig, rng)
+    if not case.source.startswith("#"):  # Those keep their own values.
+        chart = replace(
+            chart,
+            overall_difficulty=rig.overall_difficulty,
+            drain_rate=rig.drain_rate,
+        )
     return with_mods(chart, case.mods)
 
 
+def _from_library(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
+    """An excerpt that starts anywhere but in the last seconds."""
+    chart = next(read(e) for e in entries(EXAM) if case.source == f"#{e.map}")
+    times = np.array([obj.start_ms for obj in chart.objects])
+    latest = max(times[0], times[-1] - 1000 * rig.seconds)
+    start = rng.choice(times[times <= latest])
+    chosen = [
+        obj
+        for obj in chart.objects
+        if start <= obj.start_ms < start + 1000 * rig.seconds
+    ]
+    return replace(chart, objects=chosen)
+
+
 def _notes(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
+    if case.source.startswith("#"):
+        return _from_library(case, rig, rng)
     difficulty = Difficulty(case.approach_rate, case.circle_size)
     if not case.source.startswith("["):
         level = HARD_EXAM if case.hard else EASY
@@ -211,7 +250,10 @@ class Table:
 
     @classmethod
     def set_up(cls, case: Case, rig: Rig) -> Table:
+        # The place on the paper, or the map, decides what is drawn.
         number = CASES.index(case) if case in CASES else len(CASES)
+        if case.source.startswith("#"):
+            number = int(case.source[1:])
         rng = np.random.default_rng((EXAM_SEED + rig.seed, number))
         chart = _chart(case, rig, rng)
         style = _style(case, chart, rng)
