@@ -1,7 +1,7 @@
 """The real charts of this project, and what each of them may be used for.
 
 `library.json` names every chart with its checksum. Training reads only the
-training part and the exam only the exam part; no song is in both. The goal
+training part and the exam only the exam parts; no song is in both. The goal
 part is for real play alone: nothing here ever trains or tunes on it.
 """
 
@@ -26,6 +26,7 @@ from osu_vision.datasets.beatmap import (
 from osu_vision.paths import CHARTS
 
 TRAINING, EXAM = "train", "exam"
+WORLD_CUP = "world cup"  # The pools of one year, with the mods they ask for.
 SOURCE = "https://osu.direct/api/osu/{map}"  # Only the chart, no song.
 PAUSE_S = 0.3  # Between two downloads: this is a free public service.
 
@@ -36,6 +37,7 @@ class Entry:
     md5: str
     stars: float
     name: str
+    mods: str = ""
 
     @property
     def path(self) -> Path:

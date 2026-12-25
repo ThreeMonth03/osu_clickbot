@@ -37,13 +37,18 @@ def song(entry):
 
 
 def test_no_song_is_both_trained_on_and_examined():
-    parts = [
-        set(map(song, entries))
-        for entries in map(library.entries, ("train", "exam", "goal"))
-    ]
-    assert all(parts)
-    assert not parts[0] & parts[1]
-    assert not (parts[0] | parts[1]) & parts[2]
+    trained, goal = (
+        set(map(song, library.entries(part))) for part in ("train", "goal")
+    )
+    examined = {
+        song(entry)
+        for part in (library.EXAM, library.WORLD_CUP)
+        for entry in library.entries(part)
+    }
+    assert trained and examined and goal
+    assert not trained & examined
+    assert not trained & goal
+    assert not examined & goal
 
 
 @pytest.mark.usefixtures("shelf")

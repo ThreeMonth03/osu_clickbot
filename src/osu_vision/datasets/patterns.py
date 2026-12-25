@@ -179,6 +179,24 @@ def long_sliders(w: Writer) -> None:
         w.wait(0.5)
 
 
+def extreme_sliders(w: Writer) -> None:
+    """Sliders that last for seconds, or cross the field in a moment.
+
+    Real charts have few of either, so they would hardly be practised.
+    """
+    if w.rng.random() < 0.5:
+        slides = int(w.rng.choice([1, 1, 2, 4]))
+        length = w.rng.uniform(150, 420)
+        lasts_ms = w.rng.uniform(1200, 4000)
+    else:
+        slides = int(w.rng.choice([1, 1, 1, 2]))
+        length = w.rng.uniform(220, 400)
+        lasts_ms = slides * length / w.rng.uniform(1.2, 3.0)
+    w.slider(lasts_ms / w.beat_ms, length, slides, w.rng.uniform(-0.5, 0.5))
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+    w.wait(w.rng.choice([0.5, 1.0]))
+
+
 def tech(w: Writer) -> None:
     """Changing rhythm, spacing and slider speed on almost every note."""
     for _ in range(w.rng.integers(5, 14)):
@@ -210,6 +228,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "tech": {tech: 0.6, kick_sliders: 0.15, buzz_slider: 0.15, burst: 0.1},
     "stack": {stack: 0.7, burst: 0.2, jumps: 0.1},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
+    "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "mixed": {
         jumps: 0.22,
         stream: 0.12,

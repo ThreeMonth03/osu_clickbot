@@ -36,11 +36,12 @@ BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
     "jump": 0.1,
-    "stream": 0.22,
-    "tech": 0.14,
-    "stack": 0.26,
-    "slider": 0.08,
-    "mixed": 0.2,
+    "stream": 0.2,
+    "tech": 0.13,
+    "stack": 0.24,
+    "slider": 0.09,
+    "extreme slider": 0.06,
+    "mixed": 0.18,
 }
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0

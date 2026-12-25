@@ -12,9 +12,21 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from osu_vision.evaluation.exam import CASES, Rig, library_cases, sit
+from osu_vision.evaluation.exam import (
+    CASES,
+    Rig,
+    library_cases,
+    sit,
+    world_cup_cases,
+)
 from osu_vision.evaluation.recordings import score_recordings
 from osu_vision.paths import DETECTOR, RINGS
+
+PAPERS = {
+    "practice": lambda: CASES,
+    "library": library_cases,
+    "world-cup": world_cup_cases,
+}
 
 
 def _names(args) -> dict:
@@ -59,8 +71,7 @@ def _exam(args) -> dict:
         drain_rate=args.hp,
     )
     results = []
-    cases = CASES if args.paper == "practice" else library_cases()
-    for _, result in sit(cases, [rig], args.workers):
+    for _, result in sit(PAPERS[args.paper](), [rig], args.workers):
         results.append(result)
         print(
             f"{result['case']:32s} {100 * result['accuracy']:5.1f}%"
@@ -104,9 +115,10 @@ def main(arguments: list[str]) -> None:
     )
     parser.add_argument(
         "--paper",
-        choices=("practice", "library"),
+        choices=tuple(PAPERS),
         default="practice",
-        help="Generated charts at OD 10 and HP 10, or real ones as they are",
+        help="Generated charts at OD 10 and HP 10, real ones as they are, or "
+        "the pools of the newest osu! World Cup with their mods",
     )
     parser.add_argument("--seconds", type=float, default=Rig.seconds)
     parser.add_argument(

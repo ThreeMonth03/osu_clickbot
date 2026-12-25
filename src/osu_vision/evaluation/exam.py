@@ -21,7 +21,7 @@ from osu_vision.control.command import Command
 from osu_vision.control.controller import CENTRE, Controller, Timing
 from osu_vision.control.pilot import Pilot
 from osu_vision.datasets.beatmap import Chart, load_archive
-from osu_vision.datasets.library import EXAM, entries, read
+from osu_vision.datasets.library import EXAM, WORLD_CUP, entries, read
 from osu_vision.datasets.mods import split_mods, with_mods
 from osu_vision.datasets.music import drum_onsets, song_onsets
 from osu_vision.datasets.patterns import (
@@ -139,6 +139,8 @@ CASES = (
     Case("FL stream", "stream", True, 9, 4, mods="FL"),
     Case("FL mixed", "mixed", True, 9, 4, mods="FL"),
     Case("FL 4DIM", "[FOUR DIMENSIONS]", True, 9, 4, 90, mods="FL"),
+    Case("extreme slider", "extreme slider"),
+    Case("extreme slider easy", "extreme slider", False, 7, 4),
 )
 
 
@@ -159,6 +161,18 @@ def library_cases() -> tuple[Case, ...]:
     )
 
 
+def world_cup_cases() -> tuple[Case, ...]:
+    """What the best human players were asked, once each."""
+    return tuple(
+        Case(
+            f"{entry.stars:.1f} {entry.name[:24]} {entry.mods}".rstrip(),
+            f"#{entry.map}",
+            mods=entry.mods,
+        )
+        for entry in entries(WORLD_CUP)
+    )
+
+
 def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
     chart = _notes(case, rig, rng)
     if not case.source.startswith("#"):  # Those keep their own values.
@@ -172,7 +186,8 @@ def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
 
 def _from_library(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
     """An excerpt that starts anywhere but in the last seconds."""
-    chart = next(read(e) for e in entries(EXAM) if case.source == f"#{e.map}")
+    listed = entries(EXAM) + entries(WORLD_CUP)
+    chart = next(read(e) for e in listed if case.source == f"#{e.map}")
     times = np.array([obj.start_ms for obj in chart.objects])
     latest = max(times[0], times[-1] - 1000 * rig.seconds)
     start = rng.choice(times[times <= latest])
