@@ -18,6 +18,20 @@ from osu_vision.perception.ring_network import RingNetwork, load_rings
 from osu_vision.perception.rings import ANGLES, RADII
 
 
+class FromBytes(torch.nn.Module):
+    """A network that takes pictures as they are in memory.
+
+    ONNX Runtime converts them faster than NumPy does.
+    """
+
+    def __init__(self, network: torch.nn.Module):
+        super().__init__()
+        self.network = network
+
+    def forward(self, pictures):
+        return self.network(pictures.permute(0, 3, 1, 2).float() / 255)
+
+
 def _write(model: torch.nn.Module, example, output: Path, **names) -> None:
     # The last step of the exporter only serves custom operators, which these
     # networks lack, and is all that would need the `onnx` package.
@@ -28,7 +42,7 @@ def _write(model: torch.nn.Module, example, output: Path, **names) -> None:
         # It announces its successor, which needs more packages.
         warnings.simplefilter("ignore")
         torch.onnx.export(
-            model,
+            FromBytes(model).eval(),
             (example,),
             str(output),
             opset_version=17,
@@ -40,7 +54,8 @@ def _write(model: torch.nn.Module, example, output: Path, **names) -> None:
 def export(model: ObjectDetector, output: Path) -> None:
     """Write the network, and next to it the facts it cannot hold."""
     channels = 3 * len(model.shape.lags_ms)
-    _write(model, torch.zeros(1, channels, HEIGHT, WIDTH), output)
+    example = torch.zeros(1, HEIGHT, WIDTH, channels, dtype=torch.uint8)
+    _write(model, example, output)
     facts = {
         "lags_ms": model.shape.lags_ms,
         "approach_bias": model.approach_bias.tolist(),
@@ -54,7 +69,8 @@ def _remember(output: Path, facts: dict) -> None:
 
 def export_rings(model: RingNetwork, output: Path) -> None:
     """Write a network that takes any number of pictures at once."""
-    example = torch.zeros(2, 3 * len(HISTORY_LAGS_MS), ANGLES, RADII)
+    channels = 3 * len(HISTORY_LAGS_MS)
+    example = torch.zeros(2, ANGLES, RADII, channels, dtype=torch.uint8)
     _write(
         model,
         example,

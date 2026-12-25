@@ -34,8 +34,7 @@ class _Session:
         self._input = self._session.get_inputs()[0].name
 
     def __call__(self, pictures: np.ndarray) -> np.ndarray:
-        x = pictures.transpose(0, 3, 1, 2).astype(np.float32) / 255
-        return self._session.run(None, {self._input: x})[0]
+        return self._session.run(None, {self._input: pictures})[0]
 
 
 class OnnxNetwork:
