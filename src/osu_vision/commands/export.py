@@ -45,6 +45,10 @@ def export(model: ObjectDetector, output: Path) -> None:
         "lags_ms": model.shape.lags_ms,
         "approach_bias": model.approach_bias.tolist(),
     }
+    _remember(output, facts)
+
+
+def _remember(output: Path, facts: dict) -> None:
     output.with_suffix(".json").write_text(json.dumps(facts))
 
 
@@ -59,6 +63,7 @@ def export_rings(model: RingNetwork, output: Path) -> None:
         output_names=["odds"],
         dynamic_axes={"pictures": {0: "places"}, "odds": {0: "places"}},
     )
+    _remember(output, {"faded_bias": model.faded_bias.tolist()})
 
 
 def main(arguments: list[str]) -> None:

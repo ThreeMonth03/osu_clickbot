@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.perception.reading import Detection
+from osu_vision.perception.reading import BIAS_KNOTS, Detection
 from osu_vision.perception.rings import (
     ANGLES,
     FADED,
@@ -36,11 +36,20 @@ def ring_image(*rings, radius=RADIUS):
     return image
 
 
-def brightest(pictures):
+class Reader:
+    faded_bias = np.zeros(len(BIAS_KNOTS))
+
+
+class Brightest(Reader):
     """A reader that calls every bright straight line what its colour says."""
-    line = pictures[..., :3].astype(np.float32).mean(1) / 255
-    odds = np.where(line > 0.3, 6 * line, -6.0)
-    return odds.transpose(0, 2, 1)
+
+    def __call__(self, pictures):
+        line = pictures[..., :3].astype(np.float32).mean(1) / 255
+        odds = np.where(line > 0.3, 6 * line, -6.0)
+        return odds.transpose(0, 2, 1)
+
+
+brightest = Brightest()
 
 
 def head(x, y, approach, **facts):
@@ -139,18 +148,21 @@ def test_notes_for_which_nothing_is_listed_keep_their_first_reading():
     assert reread(heads, image) == heads
 
 
-def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
-    """Rings do not count for notes that have none, and faded ones do."""
+class FadedStack(Reader):
+    """A reader that always lists three faded notes and one ring."""
 
-    def read(pictures):
+    def __call__(self, pictures):
         odds = np.full((len(pictures), 3, RADII), -6.0)
         for approach in (0.5, 0.75, 0.95):  # The last one is too faint.
             odds[:, FADED, round(bin_at(ring_radius(approach)))] = 5.0
         odds[:, RING, round(bin_at(ring_radius(0.2)))] = 5.0
         return odds
 
+
+def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
+    """Rings do not count for notes that have none, and faded ones do."""
     blend = head(140, 110, 0.62, hidden=True)
-    found = reread([blend], ring_image(), read)
+    found = reread([blend], ring_image(), FadedStack())
     readings = sorted(note.approach for note in found)
     assert readings == pytest.approx([0.5, 0.75], abs=0.01)
     assert all(note.hidden for note in found)

@@ -9,7 +9,8 @@ from torch import nn
 from osu_vision.frame import HISTORY_LAGS_MS
 from osu_vision.perception.detector import load_network
 from osu_vision.perception.perception import Eyes
-from osu_vision.perception.rings import RADII, RingReader
+from osu_vision.perception.reading import BIAS_KNOTS
+from osu_vision.perception.rings import RADII
 
 TASK = "ring_reader_v3"
 WIDTH, LINES = 32, 3  # The lines are RING, EDGE and FADED.
@@ -34,8 +35,11 @@ def _along(inputs, outputs, reach):
 
 
 class RingNetwork(nn.Module):
+    faded_bias: torch.Tensor  # Measured after training.
+
     def __init__(self):
         super().__init__()
+        self.register_buffer("faded_bias", torch.zeros(len(BIAS_KNOTS)))
         self.around = nn.Sequential(
             _halved(3 * len(HISTORY_LAGS_MS), WIDTH),
             _halved(WIDTH, WIDTH),
@@ -82,19 +86,20 @@ def load_rings(path, device) -> RingNetwork:
     return model.eval()
 
 
-def ring_reader(path, device) -> RingReader:
-    """A trained network as the plain function that live code calls."""
-    model = load_rings(path, device)
+class TorchRings:
+    """A trained network as the reader that live code calls."""
 
-    def read(pictures: np.ndarray) -> np.ndarray:
-        x = torch.from_numpy(pictures).to(device).permute(0, 3, 1, 2)
+    def __init__(self, model: RingNetwork, device):
+        self._model, self._device = model.to(device).eval(), device
+        self.faded_bias = model.faded_bias.cpu().numpy()
+
+    def __call__(self, pictures: np.ndarray) -> np.ndarray:
+        x = torch.from_numpy(pictures).to(self._device).permute(0, 3, 1, 2)
         with torch.inference_mode():
-            return model(x.float() / 255).cpu().numpy()
-
-    return read
+            return self._model(x.float() / 255).cpu().numpy()
 
 
 def load_eyes(detector, rings, device) -> Eyes:
     """Both networks from their checkpoints; `rings` may be None."""
-    reader = ring_reader(rings, device) if rings else None
+    reader = TorchRings(load_rings(rings, device), device) if rings else None
     return Eyes(load_network(detector, device), reader)

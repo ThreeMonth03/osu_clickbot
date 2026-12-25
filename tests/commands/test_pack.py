@@ -19,6 +19,7 @@ def parts(tmp_path):
         "models/any_name.onnx",
         "models/any_name.json",
         "models/another.onnx",
+        "models/another.json",
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -44,6 +45,7 @@ def test_the_folder_holds_all_that_a_double_click_needs(tmp_path, parts):
     assert (models / DETECTOR.with_suffix(".onnx").name).is_file()
     assert (models / DETECTOR.with_suffix(".json").name).is_file()
     assert (models / RINGS.with_suffix(".onnx").name).is_file()
+    assert (models / RINGS.with_suffix(".json").name).is_file()
     assert (tool / "app/src/osu_vision/commands/bot.py").is_file()
     packages = tool / "python/Lib/site-packages"
     assert {path.name for path in packages.iterdir()} == {"cv2", "numpy"}

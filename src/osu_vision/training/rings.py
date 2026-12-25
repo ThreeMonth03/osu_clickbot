@@ -32,6 +32,7 @@ from osu_vision.perception.detector import Shape
 from osu_vision.perception.ring_network import (
     LINES,
     RingNetwork,
+    TorchRings,
     save_rings,
 )
 from osu_vision.perception.rings import (
@@ -46,10 +47,12 @@ from osu_vision.perception.rings import (
     unroll,
 )
 from osu_vision.training import checkpoint
+from osu_vision.training.calibration import bias_of
 from osu_vision.training.detector import (
     HELD_OUT_CHUNKS,
     HELD_OUT_SEED,
     Arrays,
+    calibration_jobs,
     distract,
     real_frames,
     render_chunk,
@@ -75,6 +78,7 @@ FAINT = 0.92  # An approach from which on a ring is too faint to demand.
 LINE_WIDTH, FADED_WIDTH = 0.9, 2.0  # Of the target, in bins.
 # A ring read this many bins off still counts as found, and with HD.
 CLOSE, FADED_CLOSE = 2.0, 4.0
+SAME_NOTE = 0.12  # Readings further off are of another note.
 # How far off the detector is: mostly little, at times more, and in size.
 AIM_ERRORS_PX, POOR_SHARE, SIZE_ERROR = (1.2, 0.3), 0.25, 0.04
 BESIDE_SHARE, BESIDE_PX = 0.35, (2.5, 14.0)  # Places next to a note.
@@ -211,6 +215,39 @@ def examples(pixels, targets, judged, rng: np.random.Generator) -> Arrays:
 
 def render_examples(job: tuple[str, int, int]) -> Arrays:
     return examples(*render_chunk(job), np.random.default_rng((11, job[2])))
+
+
+def faded_notes(job: tuple[str, int, int]) -> tuple[np.ndarray, np.ndarray]:
+    """The notes with HD of some clips, unrolled, and their approaches."""
+    pixels, target, _ = render_chunk(job)
+    pictures = [np.empty((0, ANGLES, RADII, pixels.shape[3]), np.uint8)]
+    truth: list[float] = []
+    for clip, wanted in zip(pixels, target, strict=True):
+        notes = [note for note in notes_of(wanted) if note.hidden]
+        if notes:
+            places = [(note.x, note.y) for note in notes]
+            pictures.append(unroll(clip, places, notes[0].radius))
+            truth.extend(note.approach for note in notes)
+    return np.concatenate(pictures), np.array(truth)
+
+
+def calibrate_faded(
+    model: RingNetwork, pictures: np.ndarray, truth: np.ndarray, device: str
+) -> None:
+    """Fill the bias table: with HD a network reads towards the middle."""
+    read, rows = TorchRings(model, device), []
+    for start in range(0, len(truth), 256):
+        part = slice(start, start + 256)
+        answers = read(pictures[part])[:, FADED]
+        for odds, wanted in zip(answers, truth[part], strict=True):
+            errors = [
+                (ring - 1) / RING_GROWTH - wanted for ring, _ in listed(odds)
+            ]
+            nearest = min(errors, key=abs, default=np.inf)
+            if abs(nearest) < SAME_NOTE:
+                rows.append((True, wanted, nearest))
+    table = bias_of(np.array(rows).reshape(-1, 3))
+    model.faded_bias.copy_(torch.from_numpy(table))
 
 
 def _recorded(job: tuple[Arrays, int]) -> Arrays:
@@ -356,7 +393,11 @@ def train(output: Path, settings: Settings) -> bool:
             pool.shutdown(cancel_futures=True)
             print(f"Stopped at chunk {trainer.done}; run again to continue")
             return False
-    save_rings(output, trainer.trained())
+        network = trainer.trained()
+        faded = pool.map(faded_notes, calibration_jobs(settings.chunk))
+        shown, truth = map(np.concatenate, zip(*faded, strict=True))
+        calibrate_faded(network, shown, truth, settings.device)
+    save_rings(output, network)
     write_report(output, "ring_reader", trainer)
     checkpoint.remove(path)
     return True

@@ -3,12 +3,15 @@ import torch
 
 from osu_vision.datasets.labels import Labels
 from osu_vision.frame import HEIGHT, WIDTH
+from osu_vision.perception.reading import Detection
+from osu_vision.perception.ring_network import RingNetwork, TorchRings
 from osu_vision.perception.rings import (
     ANGLES,
     EDGE,
     FADED,
     RADII,
     RING,
+    RingEye,
     bin_at,
 )
 from osu_vision.training import checkpoint
@@ -18,6 +21,7 @@ from osu_vision.training.rings import (
     Settings,
     Trainer,
     answer,
+    calibrate_faded,
     examples,
     mistakes,
     notes_of,
@@ -120,6 +124,36 @@ def test_mistakes_count_what_is_missing_and_what_is_made_up():
         0,
         0,
     )
+
+
+class Flattening(RingNetwork):
+    """Reads every note with HD too close to the middle."""
+
+    def __init__(self, truth):
+        super().__init__()
+        readings = 0.62 + 0.8 * (np.asarray(truth) - 0.62)
+        gaps = np.arange(RADII) - bin_at(1 + 2.84 * readings)[:, None]
+        odds = np.full((len(truth), 3, RADII), -9.0, np.float32)
+        odds[:, FADED] = np.maximum(4 - gaps**2, -9)
+        self.answers = torch.from_numpy(odds)
+
+    def forward(self, x):
+        part, self.answers = self.answers[: len(x)], self.answers[len(x) :]
+        return part
+
+
+def test_faded_readings_lose_their_pull_towards_the_middle():
+    truth = np.random.default_rng(0).uniform(0.4, 0.87, 900)
+    network = Flattening(truth)
+    pictures = np.zeros((900, ANGLES, RADII, 9), np.uint8)
+    calibrate_faded(network, pictures, truth, "cpu")
+    heads = [Detection(60, 60, 0.9, 0.5, hidden=True, radius=16)]
+    for approach in (0.5, 0.62, 0.8):
+        fresh = Flattening([approach])
+        fresh.faded_bias.copy_(network.faded_bias)
+        eye = RingEye(TorchRings(fresh, "cpu"))
+        ((note),) = eye.look(heads, np.zeros((HEIGHT, WIDTH, 9), np.uint8))
+        assert abs(note.approach - approach) < 0.015
 
 
 def test_the_loss_prefers_the_right_ring():

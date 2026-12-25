@@ -1,7 +1,7 @@
 """Run an exported network with ONNX Runtime, for a computer without PyTorch.
 
-The `export` command writes two files: the network itself, and the few facts
-that a checkpoint also remembers.
+The `export` command writes two files per network: the network itself, and the
+few facts that a checkpoint also remembers.
 """
 
 from __future__ import annotations
@@ -49,5 +49,15 @@ class OnnxNetwork:
         return self._answer(pixels[None])[0]
 
 
+class OnnxRings:
+    def __init__(self, path: Path):
+        facts = json.loads(path.with_suffix(".json").read_text())
+        self.faded_bias = np.array(facts["faded_bias"])
+        self._answer = _Session(path)
+
+    def __call__(self, pictures: np.ndarray) -> np.ndarray:
+        return self._answer(pictures)
+
+
 def onnx_eyes(network: Path, rings: Path) -> Eyes:
-    return Eyes(OnnxNetwork(network), _Session(rings))
+    return Eyes(OnnxNetwork(network), OnnxRings(rings))

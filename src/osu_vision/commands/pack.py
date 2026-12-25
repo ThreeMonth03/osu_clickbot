@@ -49,6 +49,7 @@ def pack(
         network: DETECTOR.with_suffix(".onnx").name,
         network.with_suffix(".json"): DETECTOR.with_suffix(".json").name,
         rings: RINGS.with_suffix(".onnx").name,
+        rings.with_suffix(".json"): RINGS.with_suffix(".json").name,
     }
     for path in names:
         if not path.is_file():

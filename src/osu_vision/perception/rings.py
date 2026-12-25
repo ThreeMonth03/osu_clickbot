@@ -10,14 +10,14 @@ rings: there it lists the notes by how far each has faded in and out.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
 from dataclasses import replace
+from typing import Protocol
 
 import cv2
 import numpy as np
 
 from osu_vision.frame import RING_GROWTH
-from osu_vision.perception.reading import Detection
+from osu_vision.perception.reading import Detection, unbiased
 
 ANGLES, RADII = 64, 83
 # In note radii: well inside a note, and just outside a ring that appears.
@@ -40,8 +40,13 @@ _OUTWARDS = np.linspace(NEAREST, FARTHEST, RADII, dtype=np.float32)
 _ACROSS = np.cos(_TURN)[:, None] * _OUTWARDS
 _DOWN = np.sin(_TURN)[:, None] * _OUTWARDS
 
-# Unrolled pictures in; for each its answers, as odds per radius.
-RingReader = Callable[[np.ndarray], np.ndarray]
+
+class RingReader(Protocol):
+    """Unrolled pictures in; for each its answers, as odds per radius."""
+
+    faded_bias: np.ndarray  # The typical error with HD, at BIAS_KNOTS.
+
+    def __call__(self, pictures: np.ndarray) -> np.ndarray: ...
 
 
 def bin_at(radius):
@@ -145,7 +150,11 @@ class RingEye:
         notes = [
             (chance, approach, head)
             for head, answer in zip(asked, answers, strict=True)
-            for approach, chance in _approaches(answer, head.hidden, size)
+            for approach, chance in (
+                _faded(answer[FADED], self._read.faded_bias)
+                if head.hidden
+                else _ringed(answer[RING], size)
+            )
         ]
         found = _once_each(notes, asked)
         unread = [
@@ -156,17 +165,19 @@ class RingEye:
         return unread + found
 
 
-def _approaches(answer, hidden: bool, size: float):
-    """What is listed at one place, as (approach, probability)."""
-    if not hidden:
-        for ring, chance in listed(answer[RING]):
-            yield (ring / size - 1) / RING_GROWTH, chance
-        return
-    for ring, chance in listed(answer[FADED]):
+def _ringed(odds: np.ndarray, size: float):
+    """The approach rings at one place, as (approach, probability)."""
+    for ring, chance in listed(odds):
+        yield (ring / size - 1) / RING_GROWTH, chance
+
+
+def _faded(odds: np.ndarray, bias: np.ndarray):
+    """The notes with HD at one place, as (approach, probability)."""
+    for ring, chance in listed(odds):
         approach = (ring - 1) / RING_GROWTH
         # Fainter notes had no label, so their readings stop at the limits.
         if FADED_SEEN[0] + 0.02 < approach < FADED_SEEN[1]:
-            yield approach, chance
+            yield unbiased(approach, bias), chance
 
 
 def _once_each(notes, asked: list[Detection]) -> list[Detection]:
