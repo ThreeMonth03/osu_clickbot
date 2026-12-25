@@ -164,8 +164,8 @@ def _approaches(answer, hidden: bool, size: float):
         return
     for ring, chance in listed(answer[FADED]):
         approach = (ring - 1) / RING_GROWTH
-        # The network was never told what to say about fainter notes.
-        if FADED_SEEN[0] - 0.05 < approach < FADED_SEEN[1] + 0.05:
+        # Fainter notes had no label, so their readings stop at the limits.
+        if FADED_SEEN[0] + 0.02 < approach < FADED_SEEN[1]:
             yield approach, chance
 
 

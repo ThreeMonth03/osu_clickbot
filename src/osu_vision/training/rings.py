@@ -118,8 +118,19 @@ def _line(place: float, width: float = LINE_WIDTH) -> np.ndarray:
     return np.exp(-((_BINS - place) ** 2) / (2 * width**2))
 
 
+def _faint_near(place, judged: np.ndarray) -> bool:
+    """Whether an object here is too faint to have a label.
+
+    `judged` is the weight of the detector's heads. It is 0 around those, but
+    not in the cells next to a clear note, so it takes a look further out.
+    """
+    column, row = (int(value // STRIDE) for value in place)
+    rows = slice(max(0, row - 2), row + 3)
+    return bool((judged[rows, max(0, column - 2) : column + 3] == 0).any())
+
+
 def answer(
-    place, notes: list[Note], assumed: float
+    place, notes: list[Note], assumed: float, faint: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     """The lines around a place, and where in the picture they count.
 
@@ -129,9 +140,9 @@ def answer(
     wanted = np.zeros((LINES, RADII), np.float32)
     weight = np.ones((LINES, RADII), np.float32)
     weight[EDGE] = 0
-    # Where notes with HD are too faint to be labelled, nothing is known.
-    weight[FADED, bin_at(1 + RING_GROWTH * FADED_SEEN[1]) < _BINS] = 0
-    weight[FADED, bin_at(1 + RING_GROWTH * FADED_SEEN[0]) > _BINS] = 0
+    if faint:  # Then nothing is known about the approaches of faint notes.
+        first, last = (bin_at(1 + RING_GROWTH * a) for a in FADED_SEEN)
+        weight[FADED, (first > _BINS) | (last < _BINS)] = 0
     for note in notes:
         away = np.hypot(note.x - place[0], note.y - place[1])
         here, elsewhere = (
@@ -169,12 +180,15 @@ def places_of(notes: list[Note], rng: np.random.Generator) -> np.ndarray:
     return np.concatenate([asked, beside + away[:, None] * direction])
 
 
-def examples(pixels, targets, rng: np.random.Generator) -> Arrays:
-    """Unrolled pictures, wanted answers and weights for some clips."""
+def examples(pixels, targets, judged, rng: np.random.Generator) -> Arrays:
+    """Unrolled pictures, wanted answers and weights for some clips.
+
+    The clips come with the targets and weights that the detector learns from.
+    """
     # In a break there may be no note in any of them.
     pictures = [np.empty((0, ANGLES, RADII, pixels.shape[3]), np.uint8)]
     wanted, weights = [], []
-    for clip, target in zip(pixels, targets, strict=True):
+    for clip, target, seen in zip(pixels, targets, judged, strict=True):
         notes = notes_of(target)
         if not notes:
             continue
@@ -183,7 +197,8 @@ def examples(pixels, targets, rng: np.random.Generator) -> Arrays:
         assumed = notes[0].radius * (1 + error)
         pictures.append(unroll(clip, places, assumed))
         for place in places:
-            truth, weight = answer(place, notes, assumed)
+            faint = _faint_near(place, seen[HEAD])
+            truth, weight = answer(place, notes, assumed, faint)
             wanted.append(truth)
             weights.append(weight)
     count = len(wanted), LINES, RADII
@@ -195,26 +210,27 @@ def examples(pixels, targets, rng: np.random.Generator) -> Arrays:
 
 
 def render_examples(job: tuple[str, int, int]) -> Arrays:
-    pixels, target, _ = render_chunk(job)
-    return examples(pixels, target, np.random.default_rng((11, job[2])))
+    return examples(*render_chunk(job), np.random.default_rng((11, job[2])))
 
 
-def _recorded(job: tuple[np.ndarray, np.ndarray, int]) -> Arrays:
-    pixels, target, seed = job
+def _recorded(job: tuple[Arrays, int]) -> Arrays:
+    (pixels, target, judged), seed = job
     cv2.setNumThreads(1)
     rng = np.random.default_rng((12, seed))
     pixels = pixels.copy()
     distract(pixels, rng)
-    return examples(pixels, target, rng)
+    return examples(pixels, target, judged, rng)
 
 
 def recorded_examples(pool, waiting_most: int) -> Arrays:
     """Every recorded frame that training may read, unrolled beforehand."""
-    pixels, target, _ = real_frames(Shape())
+    pixels, target, judged = real_frames(Shape())
     jobs = (
-        (pixels[start : start + 256], target[start : start + 256], start + n)
+        ((pixels[part], target[part], judged[part]), part.start + n)
         for n in range(REAL_PASSES)
-        for start in range(0, len(pixels), 256)
+        for part in (
+            slice(start, start + 256) for start in range(0, len(pixels), 256)
+        )
     )
     parts = in_order(pool, _recorded, jobs, waiting_most)
     pictures, wanted, weight = map(np.concatenate, zip(*parts, strict=True))

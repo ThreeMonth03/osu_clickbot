@@ -73,19 +73,34 @@ def test_lines_stand_where_a_wrong_size_puts_them():
 
 def test_with_hidden_the_stacked_notes_are_wanted_as_faded_ones():
     notes = [Note(100, 80, a, 16, hidden=True) for a in (0.5, 0.7)]
-    wanted, weight = answer((101, 81), notes, assumed=17)
+    wanted, weight = answer((101, 81), notes, assumed=17, faint=True)
     assert not wanted[RING].any()  # And saying otherwise is a mistake.
     assert weight[RING].all()
     for note in notes:  # There is no ring that a wrong size could move.
         assert wanted[FADED, ring_bin(note)] > 0.9
     far = round(bin_at(1 + 2.84 * 0.95))
-    assert weight[FADED, far] == 0  # Too faint to have a label.
+    assert weight[FADED, far] == 0  # The next note may be fading in.
+    _, weight = answer((101, 81), notes, assumed=17, faint=False)
+    assert weight[FADED, far] == 1  # And here it may not be made up.
+
+
+def test_labels_say_where_a_note_is_too_faint():
+    labels = Labels(radius=16.0)
+    labels.ignore_head((101.0, 81.0))  # They come first in every scene.
+    labels.head((100.0, 80.0), 0.5, False, True)
+    labels.head((200.0, 80.0), 0.5, False, True)
+    pixels = np.zeros((1, HEIGHT, WIDTH, 9), np.uint8)
+    clip = pixels, [labels.target], [labels.weight]
+    _, _, weight = examples(*clip, np.random.default_rng(0))
+    far = round(bin_at(1 + 2.84 * 0.95))
+    assert sorted(weight[:2, FADED, far]) == [0, 1]
 
 
 def test_clips_without_any_note_give_no_examples():
     pixels = np.zeros((2, HEIGHT, WIDTH, 9), np.uint8)
-    targets = [Labels().target] * 2
-    parts = examples(pixels, targets, np.random.default_rng(0))
+    empty = Labels()
+    clips = pixels, [empty.target] * 2, [empty.weight] * 2
+    parts = examples(*clips, np.random.default_rng(0))
     assert [part.shape for part in parts] == [
         (0, ANGLES, RADII, 9),
         (0, 3, RADII),
@@ -120,7 +135,8 @@ def batches(first):
         pixels = rng.integers(0, 256, (3, HEIGHT, WIDTH, 9), np.uint8)
         labels = Labels(radius=16.0)
         labels.head((100, 80), 0.4, False, False)
-        parts = examples(pixels, [labels.target] * 3, rng)
+        clips = pixels, [labels.target] * 3, [labels.weight] * 3
+        parts = examples(*clips, rng)
         yield [batch_of(*parts)] * SETTINGS.batches
 
 
