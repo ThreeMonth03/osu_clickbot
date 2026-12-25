@@ -34,7 +34,7 @@ from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
 from osu_vision.evaluation.game import Game
 from osu_vision.paths import BEATMAPS
-from osu_vision.perception.detector import load_detector
+from osu_vision.perception.detector import load_network
 from osu_vision.perception.perception import FLASHLIGHT, Perception, Sight
 from osu_vision.perception.rhythm import Rhythm
 from osu_vision.play.performer import Performer
@@ -269,7 +269,7 @@ class _Hands:
     """Hold the cursor and keys where the simulated game can see them."""
 
     def __init__(self):
-        self.command = Command(*CENTRE, pressed=False, key=0)
+        self.command = Command(CENTRE.real, CENTRE.imag, False, 0)
 
     def move(self, x: float, y: float) -> None:
         self.command = replace(self.command, x=x, y=y)
@@ -291,9 +291,9 @@ def play(case: Case, rig: Rig) -> dict:
     torch.set_num_threads(1)
     rhythm = Rhythm(by_notes=rig.rhythm == "notes")
     flashlight = "FL" in split_mods(case.mods)
-    model = load_detector(rig.checkpoint, rig.device)
+    network = load_network(rig.checkpoint, rig.device)
     tracking = FLASHLIGHT if flashlight else None
-    perception = Perception(model, rhythm, tracking)
+    perception = Perception(network, rhythm, tracking)
     pilot = Pilot(Controller(sweeps=flashlight))
     hands = _Hands()
     performer = Performer(hands)

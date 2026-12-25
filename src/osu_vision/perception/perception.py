@@ -5,15 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-import torch
 
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.perception.detector import (
-    Detection,
-    ObjectDetector,
-    decode,
-)
 from osu_vision.perception.history import FrameHistory
+from osu_vision.perception.reading import Detection, Network, decode
 from osu_vision.perception.rhythm import Rhythm
 from osu_vision.perception.tracker import HitTracker, Track, Tracking
 
@@ -42,18 +37,16 @@ class Perception:
 
     def __init__(
         self,
-        model: ObjectDetector,
+        network: Network,
         rhythm: Rhythm | None = None,
         tracking: Tracking | None = None,
     ):
-        self.model, self._tracking = model, tracking
-        self.device = next(model.parameters()).device
-        self._bias = model.approach_bias.cpu().numpy()
+        self._network, self._tracking = network, tracking
         self._rhythm_like = rhythm or Rhythm()
         self._last_ms: float | None = None
         self._forget()
         for _ in range(20):
-            self._infer(self._history.add(0.0, _BLANK))
+            self._network(self._history.add(0.0, _BLANK))
         self._forget()
 
     def _forget(self):
@@ -61,12 +54,7 @@ class Perception:
         self.rhythm = self._rhythm_like.fresh()
         self._judged: set[int] = set()
         self._refreshed_ms = -np.inf
-        self._history = FrameHistory(self.model.shape.lags_ms)
-
-    def _infer(self, pixels: np.ndarray) -> np.ndarray:
-        x = torch.from_numpy(pixels).to(self.device).permute(2, 0, 1)[None]
-        with torch.inference_mode():
-            return self.model(x.float() / 255)[0].cpu().numpy()
+        self._history = FrameHistory(self._network.lags_ms)
 
     def listen(self, times_ms, strengths) -> None:
         """Add onset strengths heard at these capture-clock times."""
@@ -77,8 +65,10 @@ class Perception:
         if self._last_ms is not None and not 0 < now_ms - self._last_ms < 1000:
             self._forget()
         self._last_ms = now_ms
-        output = self._infer(self._history.add(now_ms, frame))
-        heads, balls, spinning = decode(output, approach_bias=self._bias)
+        output = self._network(self._history.add(now_ms, frame))
+        heads, balls, spinning = decode(
+            output, approach_bias=self._network.approach_bias
+        )
         tracks = self.tracker.update(now_ms, heads)
         self._use_rhythm(now_ms)
         tracks.sort(key=lambda t: t.due_ms)

@@ -57,9 +57,14 @@ def parse(arguments: list[str]) -> argparse.Namespace:
 
 def load(args) -> Policy:
     if args.play:
+        import torch
+
+        from osu_vision.perception.detector import load_network
         from osu_vision.play.brain import Brain, Setup
 
-        return Brain(args.detector, Setup(args.flashlight, args.lead_ms))
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        network = load_network(args.detector, device)
+        return Brain(network, Setup(args.flashlight, args.lead_ms), device)
     if args.detector:
         from osu_vision.transport.planner import Planner
 

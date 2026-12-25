@@ -41,6 +41,7 @@ source_modules = [
     "osu_vision.commands.shadow",
     "osu_vision.commands.live",
     "osu_vision.commands.play",
+    "osu_vision.commands.bot",
     "osu_vision.play",
 ]
 forbidden_modules = [

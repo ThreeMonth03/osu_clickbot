@@ -11,7 +11,7 @@ from osu_vision.play.performer import Stage
 
 user32 = ctypes.windll.user32
 SCAN_CODES = 0x2C, 0x2D  # Z and X, the default keys of the game.
-ESCAPE = 0x1B
+ESCAPE, F7 = 0x1B, 0x76
 MOUSE, KEYBOARD = 0, 1
 MOVE, ABSOLUTE, WHOLE_DESKTOP = 0x0001, 0x8000, 0x4000
 KEY_UP, BY_SCAN_CODE = 0x0002, 0x0008
@@ -61,9 +61,9 @@ def _send(event: _Input) -> None:
         raise OSError("Windows refused the input")
 
 
-def stop_key_down() -> bool:
-    """Whether Escape is pressed, which also pauses the game."""
-    return bool(user32.GetAsyncKeyState(ESCAPE) & 0x8000)
+def is_down(virtual_key: int) -> bool:
+    """Whether a key is held at this moment, whatever window has the focus."""
+    return bool(user32.GetAsyncKeyState(virtual_key) & 0x8000)
 
 
 class WindowsHands:

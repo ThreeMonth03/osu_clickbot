@@ -3,7 +3,8 @@ import pytest
 import torch
 
 from osu_vision.frame import APPROACH, CHANNELS, HEAD, HIDDEN
-from osu_vision.perception.detector import ObjectDetector, Shape, decode
+from osu_vision.perception.detector import ObjectDetector, Shape
+from osu_vision.perception.reading import decode
 from osu_vision.training.calibration import calibrate
 
 

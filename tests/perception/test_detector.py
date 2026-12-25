@@ -6,12 +6,11 @@ from osu_vision.datasets.scene import Play, Timeline, label_moment
 from osu_vision.datasets.style import lab_style
 from osu_vision.frame import CHANNELS, HEAD
 from osu_vision.perception.detector import (
-    MOST_PEAKS,
     ObjectDetector,
     Shape,
-    decode,
     detector_loss,
 )
+from osu_vision.perception.reading import MOST_PEAKS, decode
 
 
 def labels_of(objects, now, gone_ms=None):
