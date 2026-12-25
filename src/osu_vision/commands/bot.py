@@ -1,8 +1,8 @@
 """Play on Windows alone, map after map. Run with Windows Python.
 
-F7 starts playing the map on screen, and F7 or Escape stops it. The bot also
-stops when the game loses the focus. F8 says whether the map has Flashlight.
-Close this window to quit.
+F7 starts playing the map on screen, and Shift with F7 one with Flashlight. F7
+or Escape stops it, and so does leaving the game. Between maps, F4 and F5 make
+every press later or earlier. Close this window to quit.
 """
 
 from __future__ import annotations
@@ -20,12 +20,13 @@ from osu_vision.capture.session import Measurements
 from osu_vision.capture.target import find_target
 from osu_vision.commands.options import LONGEST_RUN_S
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.paths import DETECTOR, RINGS
+from osu_vision.paths import BOT_SETTINGS, DETECTOR, RINGS
 from osu_vision.perception.onnx_network import onnx_eyes
 from osu_vision.perception.perception import Eyes
 from osu_vision.play.brain import Brain, Setup
-from osu_vision.play.keys import ESCAPE, F7, F8, is_down
+from osu_vision.play.keys import ESCAPE, F4, F5, F7, SHIFT, is_down
 from osu_vision.play.live import on_stage
+from osu_vision.play.remembered import recall_lead, remember_lead
 from osu_vision.transport.protocol import Shot
 
 REASONS = {
@@ -37,13 +38,14 @@ REASONS = {
 }
 
 
-def wait_for(*keys: int) -> int:
-    """Return the first of the keys that was pressed and let go again."""
+def wait_for(*keys: int) -> tuple[int, bool]:
+    """The first key that was pressed and let go, and whether with Shift."""
     while not (pressed := [key for key in keys if is_down(key)]):
         time.sleep(0.01)
+    shifted = is_down(SHIFT)
     while is_down(pressed[0]):
         time.sleep(0.01)
-    return pressed[0]
+    return pressed[0], shifted
 
 
 def crowded_picture() -> np.ndarray:
@@ -97,6 +99,21 @@ def describe(result: Measurements) -> str:
     )
 
 
+def describe_lead(lead_ms: float) -> str:
+    if not lead_ms:
+        return "現在不提早也不延後。"
+    direction = "延後" if lead_ms < 0 else "提早"
+    return f"現在{direction} {abs(lead_ms):g} 毫秒按。"
+
+
+def press_earlier(setup: Setup, by_ms: float) -> Setup:
+    """Change the time of every press, now and after the next start."""
+    lead_ms = setup.lead_ms + by_ms
+    remember_lead(BOT_SETTINGS, lead_ms)
+    print(describe_lead(lead_ms))
+    return replace(setup, lead_ms=lead_ms)
+
+
 def main(arguments: list[str]) -> None:
     parser = argparse.ArgumentParser(
         prog="osu_lab.py bot", description=__doc__
@@ -108,7 +125,11 @@ def main(arguments: list[str]) -> None:
         "--rings", type=Path, default=RINGS.with_suffix(".onnx")
     )
     parser.add_argument("--flashlight", action="store_true")
-    parser.add_argument("--lead-ms", type=float, default=0.0)
+    parser.add_argument(
+        "--lead-ms",
+        type=float,
+        help="Press this early; without it, as set with F4 and F5 last time",
+    )
     parser.add_argument("--fps", type=int, default=240)
     parser.add_argument("--seconds", type=float, default=LONGEST_RUN_S)
     parser.add_argument(
@@ -119,20 +140,26 @@ def main(arguments: list[str]) -> None:
     args = parser.parse_args(arguments)
     cv2.setNumThreads(1)
     eyes = onnx_eyes(args.network, args.rings)
-    setup = Setup(args.flashlight, args.lead_ms)
+    lead_ms = args.lead_ms
+    if lead_ms is None:
+        lead_ms = recall_lead(BOT_SETTINGS)
+    setup = Setup(args.flashlight, lead_ms)
     print(check(eyes, setup))
     if args.check:
         return
     print("準備好了。在遊戲裡開始譜面後按 F7，再按 F7 或 Esc 停止。")
-    print("譜面有 Flashlight 時，先按 F8 切換。")
+    print("譜面有 Flashlight 時，改按 Shift+F7 開始。")
+    print(f"F4 延後、F5 提早，每次 1 毫秒。{describe_lead(setup.lead_ms)}")
     while True:
-        if wait_for(F7, F8) == F8:
-            setup = replace(setup, flashlight=not setup.flashlight)
-            print(f"Flashlight：{'開' if setup.flashlight else '關'}")
+        key, shifted = wait_for(F7, F4, F5)
+        if key != F7:
+            setup = press_earlier(setup, 1 if key == F5 else -1)
             continue
+        dark = args.flashlight or shifted
         try:
-            print("開始打。", flush=True)
-            print(describe(play_once(eyes, setup, args)), flush=True)
+            print(f"開始打{'（Flashlight）' if dark else ''}。", flush=True)
+            result = play_once(eyes, replace(setup, flashlight=dark), args)
+            print(describe(result), flush=True)
         except (RuntimeError, ValueError) as error:
             print(f"沒有開始：{error}", flush=True)
         while is_down(F7):  # It may have been the key that stopped.
