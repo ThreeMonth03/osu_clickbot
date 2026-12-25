@@ -47,6 +47,20 @@ class HitObject:
         _, share = self._slide_at(time_ms)
         return self.path[int(round(share * (len(self.path) - 1)))]
 
+    def arrows_at(self, time_ms: float) -> list[int]:
+        """The ends that show a reverse arrow, 0 for the head and -1.
+
+        As in osu!lazer: the one for the first turn comes with the slider,
+        and each other one when the ball leaves for the end before.
+        """
+        span = (self.end_ms - self.start_ms) / self.slides
+        ends = set()
+        for turn in range(1, self.slides):
+            left = self.start_ms + turn * span - time_ms
+            if left >= 0 and (turn == 1 or left <= 2 * span):
+                ends.add(-1 if turn % 2 else 0)
+        return sorted(ends)
+
     def way_from(self, time_ms: float, distances) -> tuple[np.ndarray, bool]:
         """Where the ball gets after these distances, but not past a turn.
 

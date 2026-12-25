@@ -28,7 +28,7 @@ from osu_vision.frame import (
 
 # More than dense AR0 scenes ever show; bounds the work on odd screens.
 MOST_PEAKS = 32
-OFFSETS = -10.0, 10.0  # In cells; notes of a stack move aside.
+MOST_ASIDE = -10.0, 10.0  # In cells; notes of a stack move aside.
 # Approach values at which a finished network knows its typical error.
 BIAS_KNOTS = np.linspace(0.05, 0.95, 10)
 
@@ -119,7 +119,7 @@ def decode(
         for row, column, score in _peaks(output[channel], threshold):
             cell = output[:, row, column]
             slides = channel == BALL or cell[IS_SLIDER] > 0
-            dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *OFFSETS)
+            dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *MOST_ASIDE)
             found.append(
                 Detection(
                     float((column + dx) * stride),

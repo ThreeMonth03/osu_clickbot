@@ -55,7 +55,8 @@ def test_a_ball_that_turned_goes_back_the_way_it_came():
 
 
 @pytest.mark.parametrize(
-    ("spot", "left", "off"), [(4 + 3j, 16, 3), (10 + 4j, 6, 0), (-5 + 0j, 20, 5)]
+    ("spot", "left", "off"),
+    [(4 + 3j, 16, 3), (10 + 4j, 6, 0), (-5 + 0j, 20, 5)],
 )
 def test_the_rest_of_a_way_begins_beside_the_ball(spot, left, off):
     line, beside = Line.through([0j, 10 + 0j, 10 + 10j]).after(spot)

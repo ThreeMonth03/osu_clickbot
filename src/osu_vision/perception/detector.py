@@ -11,13 +11,20 @@ from torch.nn import functional
 
 from osu_vision.frame import (
     APPROACH,
+    ARMS,
+    ARROW,
     BALL,
+    BODY,
     CHANNELS,
     DOUBT,
     HEAD,
     HIDDEN,
     HISTORY_LAGS_MS,
     IS_SLIDER,
+    MAPS,
+    NOTES,
+    OFFSETS,
+    PEAKS,
     SIZE,
     TURNS,
     WAY,
@@ -27,8 +34,12 @@ from osu_vision.frame import (
 )
 from osu_vision.perception.reading import BIAS_KNOTS
 
-TASK = "object_detector_v5"
+TASK = "object_detector_v6"
 FINER = 2  # Output cells per side of one stride-4 feature.
+ARM_UNIT_PX = 8.0  # Being so far off costs as much as not seeing a slider.
+BODY_WEIGHT = 4  # A gap in a body stops the walk along it.
+# A batch that shows hardly any arrows or bodies must not shout about them.
+FEWEST_ARROWS, FEWEST_CELLS = 8, 200
 
 
 @dataclass(frozen=True)
@@ -79,7 +90,7 @@ class ObjectDetector(nn.Module):
         )
         # Start from "nothing here", since almost every cell is empty.
         with torch.no_grad():
-            output.get_parameter("bias")[: 3 * FINER**2] = -4.0
+            output.get_parameter("bias")[: MAPS.stop * FINER**2] = -4.0
 
     def forward(self, x):
         skips = []
@@ -92,13 +103,15 @@ class ObjectDetector(nn.Module):
         return self.head(x)
 
 
-def _heatmap_loss(logits, truth, weight, positive):
-    """Focal loss that is mild near a peak."""
+def _heatmap_loss(logits, truth, weight, maps, fewest=1):
+    """Focal loss that is mild near a peak, over some of the maps."""
+    logits, truth, weight = logits[:, maps], truth[:, maps], weight[:, maps]
+    positive = truth.eq(1).float() * weight
     probability = logits.sigmoid()
     hit = positive * (1 - probability) ** 2 * functional.logsigmoid(logits)
     empty = weight * (1 - positive) * (1 - truth) ** 4 * probability**2
     total = hit + empty * functional.logsigmoid(-logits)
-    return -total.sum() / positive.sum().clamp(min=1)
+    return -total.sum() / positive.sum().clamp(min=fewest)
 
 
 def _way_loss(output, target, balls, heads):
@@ -117,14 +130,30 @@ def _way_loss(output, target, balls, heads):
     return (total * sliders).sum() / count
 
 
+def _body_loss(output, target, weight):
+    """Where sliders are, and where each of their cells leads to."""
+    truth = target[:, BODY]
+    found = functional.binary_cross_entropy_with_logits(
+        output[:, BODY], truth, reduction="none"
+    )
+    count = (truth * weight).sum().clamp(min=FEWEST_CELLS)
+    arms = output[:, ARMS]
+    either = [
+        (arms - order).abs().sum(1)
+        for order in (target[:, ARMS], target[:, ARMS].roll(2, 1))
+    ]
+    apart = torch.minimum(*either) * WAY_UNIT_PX / ARM_UNIT_PX
+    missed = found * (1 + (BODY_WEIGHT - 1) * truth)
+    return ((missed + apart * truth) * weight).sum() / count
+
+
 def detector_loss(output, target, weight):
     """Heatmaps everywhere; the other channels only at labelled centres."""
-    truth = target[:, :3]
-    positive = truth.eq(1).float() * weight
+    positive = target[:, PEAKS].eq(1).float() * weight[:, PEAKS]
     heads = positive[:, HEAD]
     head_count = heads.sum().clamp(min=1)
     located = (heads + positive[:, BALL]).clamp(max=1)
-    offsets = (output[:, 3:5] - target[:, 3:5]).abs().sum(1) * located
+    offsets = (output[:, OFFSETS] - target[:, OFFSETS]).abs().sum(1) * located
     approach = target[:, APPROACH]
     # The readings just before the hit decide when to press.
     closeness = 1 + 2 * (1 - approach).clamp(0, 1) ** 2
@@ -138,13 +167,15 @@ def detector_loss(output, target, weight):
         output[:, traits], target[:, traits], reduction="none"
     )
     return (
-        _heatmap_loss(output[:, :3], truth, weight, positive)
+        _heatmap_loss(output, target, weight, NOTES)
+        + _heatmap_loss(output, target, weight, ARROW, FEWEST_ARROWS)
         + offsets.sum() / located.sum().clamp(min=1)
         + 8 * (error * closeness * heads).sum() / head_count
         + 0.2 * likelihood.sum() / head_count
         + 2 * (size * heads).sum() / head_count
         + 0.3 * (trait.sum(1) * heads).sum() / head_count
         + _way_loss(output, target, positive[:, BALL], heads)
+        + _body_loss(output, target, weight[:, BODY])
     )
 
 

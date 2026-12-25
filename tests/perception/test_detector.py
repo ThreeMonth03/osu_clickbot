@@ -10,6 +10,7 @@ from osu_vision.frame import (
     CHANNELS,
     HEAD,
     HEIGHT,
+    MAPS,
     WAY_PX,
     WIDTH,
 )
@@ -122,7 +123,10 @@ def test_a_note_that_was_not_hit_stays_a_target_at_zero():
 
 def test_loss_ignores_masked_cells():
     shape = (1, CHANNELS, ROWS, COLUMNS)
-    target, weight = torch.zeros(shape), torch.ones(1, 3, ROWS, COLUMNS)
+    target, weight = (
+        torch.zeros(shape),
+        torch.ones(1, MAPS.stop, ROWS, COLUMNS),
+    )
     output = torch.full(shape, -8.0)
     output[0, HEAD, 10, 10] = 5.0
     penalised = detector_loss(output, target, weight)

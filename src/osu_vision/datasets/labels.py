@@ -8,12 +8,17 @@ import numpy as np
 
 from osu_vision.frame import (
     APPROACH,
+    ARM_PX,
+    ARMS,
+    ARROW,
     BALL,
+    BODY,
     CHANNELS,
     HEAD,
     HEIGHT,
     HIDDEN,
     IS_SLIDER,
+    MAPS,
     OFFSET_X,
     OFFSET_Y,
     SIZE,
@@ -35,6 +40,17 @@ CROWD_WEIGHT = 4  # Few notes are stacked, and they are the hard ones.
 PEAK, NARROWEST, OF_THE_GAP = 1.4, 0.7, 0.4
 STREAM_CELLS, STREAM_WEIGHT = 5, 2
 ROWS, COLUMNS = HEIGHT // STRIDE, WIDTH // STRIDE
+# The cells around a point on a slider, the closest last.
+BODY_CELLS = 1.5
+_BESIDE = sorted(
+    (
+        (row, column)
+        for row in range(-1, 2)
+        for column in range(-1, 2)
+        if np.hypot(row, column) <= BODY_CELLS
+    ),
+    key=lambda cell: -np.hypot(*cell),
+)
 _YY, _XX = np.mgrid[:ROWS, :COLUMNS].astype(np.float32)
 
 
@@ -71,7 +87,7 @@ class Labels:
         self._size = radius / SIZE_UNIT_PX  # All notes share one.
         self._heads: list[tuple[np.ndarray, np.ndarray]] = []
         self.target = np.zeros((CHANNELS, ROWS, COLUMNS), np.float32)
-        self.weight = np.ones((3, ROWS, COLUMNS), np.float32)
+        self.weight = np.ones((MAPS.stop, ROWS, COLUMNS), np.float32)
 
     def _cell(self, point) -> tuple[int, int] | None:
         """Row and column of a frame position, or None off-screen."""
@@ -171,11 +187,50 @@ class Labels:
             self._way(cell, way)
             self._offset(cell, point)  # A head in this cell overwrites it.
 
+    def arrow(self, point, clear: bool):
+        """A sign that the slider comes back from here."""
+        cell = self._cell(point)
+        if cell and clear:
+            self._peak(ARROW, cell)
+        elif cell:
+            self.weight[ARROW][_around(cell, 3)] = 0
+
+    def body(self, points, clear: bool):
+        """The visible part of a slider, as many points along its middle.
+
+        Call for the latest first: the earlier ones are drawn above it.
+        """
+        points = np.asarray(points, np.float64)
+        steps = np.hypot(*np.diff(points, axis=0).T)
+        passed = np.append(0.0, np.cumsum(steps))
+        length = passed[-1]
+        if length <= 0:
+            return
+
+        def along(distances):
+            axes = [np.interp(distances, passed, axis) for axis in points.T]
+            return np.column_stack(axes)
+
+        marks = np.linspace(0, length, int(np.ceil(length / STRIDE * 1.5)) + 1)
+        cells = np.floor(along(marks) / STRIDE).astype(int)[:, ::-1]
+        ends = np.hstack([along(marks - ARM_PX), along(marks + ARM_PX)])
+        for beside in _BESIDE:
+            rows, columns = (cells + beside).T
+            inside = (rows >= 0) & (rows < ROWS)
+            inside &= (columns >= 0) & (columns < COLUMNS)
+            rows, columns = rows[inside], columns[inside]
+            self.weight[BODY, rows, columns] = clear
+            if clear:
+                here = np.stack([columns, rows, columns, rows]) * STRIDE
+                arms = (ends[inside].T - here) / WAY_UNIT_PX
+                self.target[ARMS, rows, columns] = arms
+                self.target[BODY, rows, columns] = 1
+
     def darken(self, centre, radius: float):
         """With FL nothing outside the light can be asked for."""
         across = _XX * STRIDE + 1 - centre[0]
         apart = np.hypot(across, _YY * STRIDE + 1 - centre[1]) / radius
-        self.target[:3, apart > LIGHT_ENDS[1]] = 0
+        self.target[MAPS, apart > LIGHT_ENDS[1]] = 0
         faint = (apart > LIGHT_ENDS[0]) & (apart < LIGHT_ENDS[2])
         self.weight[:, faint] = 0
 
