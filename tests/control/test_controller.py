@@ -48,6 +48,23 @@ def test_stream_gets_distinct_on_time_presses_at_each_target():
     assert_smooth(history)
 
 
+def test_a_key_let_go_for_a_note_stays_up_when_the_note_is_lost_again():
+    first, second = track(100, 60, 100), track(105, 60, 167)
+    controller = Controller()
+    rises, down = [], False
+    for now in range(220):
+        # The second one is out of sight just as the key was let go for it.
+        lost = 156 <= now < 164
+        controller.observe(
+            now, Sight([first] if lost else [first, second], [], False)
+        )
+        command = controller.command(now)
+        if command.pressed and not down:
+            rises.append(now)
+        down = command.pressed
+    assert rises == [100, 167]
+
+
 def test_fast_jumps_arrive_without_teleporting():
     # 300 osu! pixels every 150 ms, back and forth. Rows differ, since two
     # simultaneous tracks at one place would be duplicates.

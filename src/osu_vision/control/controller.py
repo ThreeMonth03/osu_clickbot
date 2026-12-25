@@ -142,6 +142,7 @@ class Controller:
         self._pressed: deque[Track] = deque(maxlen=8)
         self._press_until = -inf
         self._press_count = 0
+        self._let_go = True  # Of the key, since the latest press.
         self._ball: _Ball | None = None  # Set while a slider may be held.
         self._spinning_until = -inf
 
@@ -180,10 +181,14 @@ class Controller:
         self._press_again(now_ms)
         due = self._due(0, now_ms)
         ball = self._held_ball(now_ms, due)
+        # Taking a key up again counts as a press, which hits any note there.
+        may_grab = False
         if ball:
             self._follow_ball(ball, now_ms, elapsed)
+            may_grab = not self._over_next_note()
         elif now_ms < self._spinning_until and due > 200:
             self._spin(now_ms, elapsed)
+            may_grab = True
         elif self.sweeps and due > self.timing.sweep_until_ms:
             self._sweep(now_ms, elapsed)
         elif self._queue:
@@ -192,6 +197,8 @@ class Controller:
             self.motion.step(self.motion.position, elapsed, 60)
         # Let go just before the next press so it registers as a new one.
         held = now_ms < self._press_until and due > self.timing.release_gap_ms
+        held = held and (may_grab or not self._let_go)
+        self._let_go = not held
         spot = self.motion.position
         return Command(spot.real, spot.imag, held, self._press_count)
 
@@ -270,6 +277,7 @@ class Controller:
         if all(track is not other for other in self._pressed):
             self._pressed.append(track)
         self._press_count += 1
+        self._let_go = False
         timing = self.timing
         tap = timing.slider_tap_ms if track.is_slider else timing.tap_ms
         self._press_until = now_ms + tap
