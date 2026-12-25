@@ -18,7 +18,7 @@ import numpy as np
 import torch
 
 from osu_vision.control.command import Command
-from osu_vision.control.controller import CENTRE, Controller
+from osu_vision.control.controller import CENTRE, Controller, Timing
 from osu_vision.control.pilot import Pilot
 from osu_vision.datasets.beatmap import Chart, load_archive
 from osu_vision.datasets.library import EXAM, entries, read
@@ -73,7 +73,10 @@ class Rig:
     seconds: float = 20.0
     fps: float = 120.0
     jitter_ms: float = 1.5
-    delay_ms: float = 18.0  # From drawing a frame to having its schedule.
+    screen_ms: float = 0.0  # What a captured frame shows is this old.
+    wait_ms: float = 0.0  # It waits up to this long for its turn.
+    think_ms: float = 18.0
+    think_jitter_ms: float = 1.0
     rhythm: str = "off"  # Or "notes", or "sound".
     sound_late_ms: float = 25.0  # Unknown to the policy.
     device: str = "cpu"
@@ -276,14 +279,14 @@ class _Hands:
         self.command = replace(self.command, x=x, y=y)
 
     def key(self, index: int, down: bool) -> None:
-        self.command = replace(self.command, pressed=down, key=index)
+        self.command = replace(self.command, pressed=down, press=index)
 
 
 CLOCK_MS = 10_000.0  # Capture clocks do not start at the chart's zero.
 
 
-def _look(perception: Perception, game: Game, now: float) -> Sight:
-    return perception.look(game.frame(now), now + CLOCK_MS)
+def _look(perception: Perception, game: Game, now: float, at: float) -> Sight:
+    return perception.look(game.frame(now), at)
 
 
 def play(case: Case, rig: Rig) -> dict:
@@ -295,7 +298,8 @@ def play(case: Case, rig: Rig) -> dict:
     eyes = load_eyes(rig.checkpoint, rig.rings, rig.device)
     tracking = FLASHLIGHT if flashlight else None
     perception = Perception(eyes, rhythm, tracking)
-    pilot = Pilot(Controller(sweeps=flashlight))
+    timing = Timing(lead_ms=rig.screen_ms)  # As set by a careful operator.
+    pilot = Pilot(Controller(timing, sweeps=flashlight))
     hands = _Hands()
     performer = Performer(hands)
     table = Table.set_up(case, rig)
@@ -304,18 +308,23 @@ def play(case: Case, rig: Rig) -> dict:
     start = chart.objects[0].start_ms - chart.preempt_ms - 300
     until = chart.objects[-1].end_ms + 400
     next_frame, pending, presses = start, deque(), 0
+    arrival = start + CLOCK_MS
     for now in np.arange(start, until, 1.0):
         if now >= next_frame:
             if table.sound:
                 times, strengths = table.sound.until(now)
                 perception.listen(times + CLOCK_MS, strengths)
-            schedule = pilot.plan(
-                now + CLOCK_MS, partial(_look, perception, game, now)
-            )
-            pending.append((now, schedule))
+            captured = now + rig.screen_ms + CLOCK_MS
+            waited = rng.uniform(0, rig.wait_ms)
+            allowed = waited + rig.think_ms + 2 * rig.think_jitter_ms
+            look = partial(_look, perception, game, now, captured)
+            schedule = pilot.plan(captured, look, allowed)
+            thought = rng.normal(rig.think_ms, rig.think_jitter_ms)
+            arrival = max(arrival, captured + waited + thought)
+            pending.append((arrival, schedule))
             gap = 1000 / rig.fps + rng.normal(0, rig.jitter_ms)
             next_frame += max(2.0, gap)
-        while pending and pending[0][0] + rig.delay_ms <= now:
+        while pending and pending[0][0] <= now + CLOCK_MS:
             performer.take(pending.popleft()[1])
         performer.act(now + CLOCK_MS)
         game.act(now, hands.command)

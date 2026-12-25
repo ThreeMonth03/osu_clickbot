@@ -82,12 +82,12 @@ def test_a_refused_input_ends_up_in_the_report():
 
 def test_a_schedule_survives_the_way_through_a_reply():
     planned = Schedule(
-        7, [Command(1.25, 2.5, True, 1), Command(3, 4, False, 0)]
+        7, [Command(1.25, 2.5, True, 7), Command(3, 4, False, 7)]
     )
     assert read_schedule({"seq": 3, **write_schedule(planned)}) == planned
 
 
-def test_a_schedule_with_an_unknown_key_is_refused():
-    reply = {"from_ms": 0, "x": [1], "y": [1], "key": [2]}
-    with pytest.raises(ValueError, match="Unknown key"):
+def test_a_schedule_with_an_unknown_press_is_refused():
+    reply = {"from_ms": 0, "x": [1], "y": [1], "pressed": [1], "press": [-1]}
+    with pytest.raises(ValueError, match="Unknown press"):
         read_schedule(reply)

@@ -16,6 +16,8 @@ from osu_vision.frame import HEIGHT, WIDTH
 
 # A longer pause than this is not made up for: the presses would come too late.
 LONGEST_LAG_MS = 30
+# Two plans may disagree by this much about the time of the same press.
+SAME_PRESS_MS = 40
 
 
 class Hands(Protocol):
@@ -53,6 +55,8 @@ class Performer:
         self._current: Schedule | None = None
         self._done_ms = -math.inf  # The last tick carried out.
         self._down: int | None = None
+        self._press = 0  # The number of the latest press,
+        self._pressed_ms = -math.inf  # and its tick.
 
     def take(self, schedule: Schedule) -> None:
         """Queue a schedule; safe to call from another thread."""
@@ -69,26 +73,35 @@ class Performer:
                 self.release()
                 continue
             latest = command
-            wanted = command.key if command.pressed else None
-            if wanted != self._down:
-                self.hands.move(command.x, command.y)
-                self._switch(wanted)
-                if wanted is not None:
-                    self.late_ms.append(now_ms - at_ms)
+            if self._obey(command, at_ms):
+                self.late_ms.append(now_ms - at_ms)
         if latest is not None:
             self.hands.move(latest.x, latest.y)
         self._done_ms = max(self._done_ms, tick)
 
     def release(self) -> None:
         """Let go of the keys, whatever was planned."""
-        self._switch(None)
-
-    def _switch(self, wanted: int | None) -> None:
-        if self._down is not None and self._down != wanted:
+        if self._down is not None:
             self.hands.key(self._down, False)
-        if wanted is not None and self._down != wanted:
-            self.hands.key(wanted, True)
-        self._down = wanted
+        self._down = None
+
+    def _obey(self, command: Command, at_ms: int) -> bool:
+        """Bring the keys in line with a command; tell if one went down."""
+        since = at_ms - self._pressed_ms
+        if command.press < self._press and since < SAME_PRESS_MS:
+            # This plan came after an older one had already made the press
+            # that it still has ahead. Pressing again would hit the next note.
+            return False
+        fresh = command.press != self._press
+        self._press = command.press
+        if fresh or not command.pressed:
+            self.release()
+        if not command.pressed or self._down is not None:
+            return False
+        self.hands.move(command.x, command.y)
+        self.hands.key(command.key, True)
+        self._down, self._pressed_ms = command.key, at_ms
+        return True
 
     def _command(self, at_ms: int) -> Command | None:
         while self._waiting and self._waiting[0].from_ms <= at_ms:

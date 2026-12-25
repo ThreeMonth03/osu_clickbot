@@ -19,7 +19,6 @@ from osu_vision.perception.perception import Sight
 
 @dataclass(frozen=True)
 class Outlook:
-    reaction_ms: float = 20.0  # From a frame to the first command it changes.
     length_ms: int = 60  # Longer than nearly every gap between frames.
 
 
@@ -32,13 +31,19 @@ class Pilot:
         self._next_ms: int | None = None  # The first tick still open.
         self._sent_until_ms = 0
 
-    def plan(self, now_ms: float, look: Callable[[], Sight]) -> Schedule:
+    def plan(
+        self, now_ms: float, look: Callable[[], Sight], reaction_ms: float
+    ) -> Schedule:
         """Take in the frame captured at `now_ms` and plan from there.
 
-        `look` runs after the presses that earlier schedules already made, so
-        that it knows about them.
+        The schedule begins `reaction_ms` later and should arrive by then.
+        Until it does, the hands go on with the one before. `look` runs after
+        the presses that earlier schedules already made, so that it knows
+        about them.
         """
-        begin = math.ceil(now_ms + self.outlook.reaction_ms)
+        begin = math.ceil(now_ms + reaction_ms)
+        if self._next_ms is not None:  # What was carried out stays so.
+            begin = max(begin, self._next_ms)
         self._catch_up(begin)
         self.controller.observe(now_ms, look())
         ahead = range(begin, begin + self.outlook.length_ms)

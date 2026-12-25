@@ -115,7 +115,7 @@ class Controller:
         self._standing: Track | None = None  # Pressed, but still on screen.
         self._pressed: deque[Track] = deque(maxlen=8)
         self._press_until = -inf
-        self._key = 1
+        self._press_count = 0
         self._ball: _Ball | None = None  # Set while a slider may be held.
         self._spinning_until = -inf
 
@@ -163,7 +163,7 @@ class Controller:
         # Let go just before the next press so it registers as a new one.
         held = now_ms < self._press_until and due > self.timing.release_gap_ms
         spot = self.motion.position
-        return Command(spot.real, spot.imag, held, self._key)
+        return Command(spot.real, spot.imag, held, self._press_count)
 
     def rehearsal(self) -> Controller:
         """Return a copy to try commands on without any effect here."""
@@ -239,7 +239,7 @@ class Controller:
         self._finish(track, now_ms)
         if all(track is not other for other in self._pressed):
             self._pressed.append(track)
-        self._key ^= 1
+        self._press_count += 1
         timing = self.timing
         tap = timing.slider_tap_ms if track.is_slider else timing.tap_ms
         self._press_until = now_ms + tap
