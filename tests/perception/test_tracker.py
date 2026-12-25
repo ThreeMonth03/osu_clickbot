@@ -164,6 +164,17 @@ def test_hidden_notes_use_the_rate_of_the_one_note_seen_to_the_end():
     assert np.abs(late).max() < 40  # It was 80 with the slopes of HD notes.
 
 
+def test_a_ring_crossing_the_first_note_does_not_change_the_rate():
+    # Only the first note shows its ring to the end with HD, and for a while
+    # its readings are of the note beside it.
+    tracker, preempt = HitTracker(), 1800
+    for now in range(0, 1750, 8):
+        left = (1750 - now) / preempt
+        crossed = 0.6 < left < 0.72
+        tracker.update(now, [Detection(50, 50, 0.9, left + 0.06 * crossed)])
+    assert tracker.rate * preempt == pytest.approx(1, abs=0.005)
+
+
 def test_the_flash_of_a_hidden_hit_is_not_pressed_again():
     tracker, presses = HitTracker(), []
     for now in np.arange(0, 1200, 8.0):

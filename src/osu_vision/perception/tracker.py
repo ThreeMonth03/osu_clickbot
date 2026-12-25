@@ -52,7 +52,7 @@ class Tracking:
     reading_error: float = 0.03  # Relative, on top of the doubt.
     rate_error: float = 0.03  # Relative uncertainty of a well known rate.
     # With HD the slope of a note misleads: rely on the map's rate instead.
-    cut_rate_error: float = 0.012
+    cut_rate_error: float = 0.005
 
 
 @dataclass
@@ -90,6 +90,18 @@ class Track:
     def due_ms(self) -> float:
         """When to press, or never while the hit time is unknown."""
         return np.inf if self.hit_ms is None else self.hit_ms + self.nudge_ms
+
+
+def _straight(t: np.ndarray, a: np.ndarray) -> np.ndarray:
+    """Which readings lie on one line, even if a third of them do not.
+
+    The ring of a note that crosses this one bends some readings.
+    """
+    half = len(t) // 2
+    slope = np.median((a[half:] - a[:-half]) / (t[half:] - t[:-half]))
+    rest = a - slope * t
+    off = np.abs(rest - np.median(rest))
+    return off <= 3 * np.median(off) + 0.003
 
 
 class HitTracker:
@@ -301,10 +313,12 @@ class HitTracker:
         if len(track.samples) < 4:
             return None
         t, a, doubt = np.array(track.samples).T
-        weight = 1 / (0.01 + doubt) ** 2
+        if t[-1] - t[0] < 60:
+            return None
+        weight = _straight(t, a) / (0.01 + doubt) ** 2
         t = t - np.average(t, weights=weight)
         spread = float((weight * t**2).sum())
-        if t[-1] - t[0] < 60 or spread <= 0:
+        if spread <= 0:
             return None
         a = a - np.average(a, weights=weight)
         slope = -float((weight * t * a).sum()) / spread
