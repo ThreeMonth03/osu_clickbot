@@ -21,7 +21,7 @@ from osu_vision.capture.target import find_target
 from osu_vision.commands.options import LONGEST_RUN_S
 from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.paths import BOT_SETTINGS, DETECTOR, RINGS
-from osu_vision.perception.onnx_network import onnx_eyes
+from osu_vision.perception.onnx_network import on_graphics_card, onnx_eyes
 from osu_vision.perception.perception import Eyes
 from osu_vision.play.brain import Brain, Setup
 from osu_vision.play.keys import ESCAPE, F4, F5, F7, SHIFT, is_down
@@ -68,12 +68,16 @@ def check(eyes: Eyes, setup: Setup) -> str:
         brain.think(Shot(number, started, started, frame))
         took_ms.append((time.perf_counter_ns() - started) / 1e6)
     usual, slow = np.percentile(took_ms, [50, 95])
+    where = "顯示卡" if on_graphics_card(eyes) else "處理器"
     try:
         find_target()
         game = "找到遊戲了"
     except (RuntimeError, ValueError):
         game = "還沒有找到遊戲，請先打開它"
-    return f"每張畫面想 {usual:.0f} 毫秒，慢的時候 {slow:.0f} 毫秒。{game}。"
+    return (
+        f"用{where}判斷，因為在這台電腦上比較快。\n"
+        f"每張畫面想 {usual:.0f} 毫秒，慢的時候 {slow:.0f} 毫秒。{game}。"
+    )
 
 
 def play_once(eyes: Eyes, setup: Setup, args) -> Measurements:
