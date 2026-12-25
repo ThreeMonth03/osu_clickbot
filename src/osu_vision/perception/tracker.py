@@ -281,7 +281,10 @@ class HitTracker:
     def _forget(self, now_ms):
         kept = []
         for track in self.tracks:
-            recent = now_ms - track.last_seen_ms < self.tracking.stale_ms
+            # With HD a note is out of sight long before it is pressed, and
+            # must still be known then: there may be a second track of it.
+            last_ms = max(track.last_seen_ms, track.done_ms or -np.inf)
+            recent = now_ms - last_ms < self.tracking.stale_ms
             waiting = not track.done and self._faded(track, now_ms)
             if recent or waiting:
                 kept.append(track)

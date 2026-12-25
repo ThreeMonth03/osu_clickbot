@@ -179,6 +179,11 @@ def test_the_flash_of_a_hidden_hit_is_not_pressed_again():
     assert presses == pytest.approx([900], abs=12)
 
 
+def test_a_hidden_note_that_was_read_as_two_is_pressed_once():
+    """One press too many shifts every later press of a stream."""
+    assert len(fading([(900, 80, 80), (936, 84, 80)], 600)) == 1
+
+
 def test_every_note_of_a_very_tight_stream_is_pressed():
     """The next note, 2 pixels on, once passed for the one just pressed."""
     notes = [(900 + 66 * i, 60 + 1.4 * i, 60 + 1.4 * i) for i in range(6)]
