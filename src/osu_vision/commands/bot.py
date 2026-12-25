@@ -46,12 +46,20 @@ def wait_for(*keys: int) -> int:
     return pressed[0]
 
 
+def crowded_picture() -> np.ndarray:
+    """Notes with their rings. An empty picture would be quicker to read."""
+    frame = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+    for number in range(8):
+        centre = 48 + 64 * (number % 4), 72 + 80 * (number // 4)
+        cv2.circle(frame, centre, 18, (90, 60, 40), -1)
+        cv2.circle(frame, centre, 18, (255, 255, 255), 2)
+        cv2.circle(frame, centre, 24 + number, (255, 255, 255), 1)
+    return frame
+
+
 def check(eyes: Eyes, setup: Setup) -> str:
-    """Think about an empty picture for a while; nothing is pressed."""
-    brain, frame = (
-        Brain(eyes, setup),
-        np.zeros((HEIGHT, WIDTH, 3), np.uint8),
-    )
+    """Think about one picture for a while; nothing is pressed."""
+    brain, frame = Brain(eyes, setup), crowded_picture()
     took_ms = []
     for number in range(120):
         started = time.perf_counter_ns()
