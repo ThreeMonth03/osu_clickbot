@@ -94,8 +94,8 @@ class Track:
     samples: list[tuple[float, float, float]] = field(default_factory=list)
     slider_votes: float = 0.0
     hidden_votes: float = 0.0
-    way: Way | None = None  # Of a slider: the mean of all readings.
-    way_weight: float = 0.0
+    way: Way | None = None  # Of a slider.
+    whole_ways: deque[Way] = field(default_factory=lambda: deque(maxlen=9))
     hit_ms: float | None = None
     error_ms: float = np.inf  # Expected error of the hit time.
     nudge_ms: float = 0.0  # Correction from the beat of the music.
@@ -117,17 +117,22 @@ class Track:
         return self.slider_votes > 0
 
     def add_way(self, way: Way) -> None:
-        """A slider grows, and with HD it fades: its best readings count."""
-        weight = 1 / way.doubt**2
-        known = self.way or way
-        self.way_weight += weight
-        share = weight / self.way_weight
-        steps = zip(known.steps, way.steps, strict=True)
-        self.way = Way(
-            tuple(old + share * (new - old) for old, new in steps),
-            known.turns + share * (way.turns - known.turns),
-            known.doubt + share * (way.doubt - known.doubt),
-        )
+        """Of the latest whole readings, take the one that most agree with.
+
+        A slider grows at first, and other notes may hide a part of it.
+        """
+        if not way.whole:
+            if not self.whole_ways:
+                self.way = way
+            return
+        self.whole_ways.append(way)
+        ends = [known.steps[-1] for known in self.whole_ways]
+        across = np.median([end.real for end in ends])
+        down = np.median([end.imag for end in ends])
+        apart = [abs(end - complex(across, down)) for end in ends]
+        nearest = self.whole_ways[int(np.argmin(apart))]
+        turns = float(np.mean([known.turns for known in self.whole_ways]))
+        self.way = Way(nearest.steps, turns, True)
 
     @property
     def due_ms(self) -> float:

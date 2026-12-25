@@ -74,7 +74,7 @@ class Following:
     fastest_px_ms: float = 3.0
     sure_ms: float = 15.0  # Watched for this long, its speed is known.
     astray_px: float = 5.0  # So far beside a way, the ball proves it wrong.
-    way_seen: float = 0.1  # The doubt about a way that the ball came along.
+    head_counts: int = 5  # What was seen before it rolled, as readings.
     surely_ends: float = -1.0  # Turning is this unlikely, as log odds.
 
 
@@ -97,10 +97,10 @@ class Ball:
         self._usual = speed
         self._travelled = 0.0  # Until it was seen last.
         self._behind = Line.through([spot])  # From the ball to the last turn.
-        self._ahead, self._doubt = self._behind, inf
+        self._ahead, self._whole = self._behind, False
         self._forget_turn()
         if way is not None:
-            self._look_ahead(way)
+            self._look_ahead(way, self.following.head_counts)
 
     @property
     def speed(self) -> float:
@@ -113,7 +113,7 @@ class Ball:
     @property
     def end_ms(self) -> float:
         """When it is over, as far as anybody can tell."""
-        if self._turning > self.following.surely_ends:
+        if not self._whole or self._turning > self.following.surely_ends:
             return inf
         if not self.speed or not self._ahead.length:
             return inf
@@ -154,7 +154,7 @@ class Ball:
             end = self._ahead.corners[-1]
             self._travelled += self._ahead.length + abs(end - spot)
             # It goes back where it came from.
-            self._ahead, self._doubt = self._behind, self.following.way_seen
+            self._ahead, self._whole = self._behind, True
             self._behind = Line.through([spot, end])
             self._forget_turn()
         else:
@@ -163,23 +163,23 @@ class Ball:
         self.position, self.seen_ms, self.visible = spot, now_ms, True
         self._ahead, off = self._ahead.after(spot)
         if off > self.following.astray_px:
-            self._doubt = inf
+            self._whole = False
         if ball.way is not None:
             self._look_ahead(ball.way)
 
     def _forget_turn(self) -> None:
-        self._turning = self._turn_weight = 0.0
+        self._turning, self._readings = 0.0, 0
 
-    def _look_ahead(self, way: Way) -> None:
-        """Keep the surest way: with HD the slider fades while it is played."""
-        if way.doubt < self._doubt:
+    def _look_ahead(self, way: Way, readings: int = 1) -> None:
+        """Keep a whole way: with HD the slider fades while it is played."""
+        if not self._whole:
             steps = (self.position + step for step in way.steps)
             self._ahead = Line.through([self.position, *steps])
-            self._doubt = way.doubt
-        weight = 1 / way.doubt**2
-        self._turn_weight += weight
-        share = weight / self._turn_weight
-        self._turning += share * (way.turns - self._turning)
+            self._whole = way.whole
+        if way.whole:
+            self._readings += readings
+            share = readings / self._readings
+            self._turning += share * (way.turns - self._turning)
 
 
 class Pace:

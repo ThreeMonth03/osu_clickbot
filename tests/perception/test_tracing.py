@@ -38,6 +38,7 @@ def seen(path, now=1000, slides=1, style_seed=0):
         [(60, 60), (300, 60), (300, 300)],
         [(60, 60), (300, 60), (180, 200), (400, 330)],
         [(200, 200), (215, 200)],
+        [(200, 200), (248, 200)],  # Its last step is a short one.
     ],
 )
 def test_a_body_is_followed_to_its_end(corners):

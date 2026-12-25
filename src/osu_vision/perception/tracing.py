@@ -7,6 +7,7 @@ one. Points are complex frame pixels.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import NamedTuple
 
 import numpy as np
@@ -52,11 +53,22 @@ def _arrow(output: np.ndarray, end: complex) -> float:
     return float(near.max())
 
 
+def _arm_behind(walked: list[complex]) -> complex:
+    """The point of the walk that is one arm before its end."""
+    left = ARM_PX
+    for here, before in pairwise(reversed(walked)):
+        step = abs(before - here)
+        if step >= left:
+            return here + (before - here) * left / step
+        left -= step
+    return walked[0]
+
+
 def trace(output: np.ndarray, start: complex, heading: complex) -> Trace:
     """Walk from a head or a ball, first in the direction of `heading`."""
     stride = WIDTH / output.shape[-1]
-    here, points, whole = start, [], False
-    before = start - heading / (abs(heading) or 1.0) * ARM_PX
+    here, whole = start, False
+    walked = [start - heading / (abs(heading) or 1.0) * ARM_PX, start]
     for _ in range(MOST_STEPS):
         inside = 0 <= here.real < WIDTH and 0 <= here.imag < HEIGHT
         row, column = _cell(output, here)
@@ -65,11 +77,12 @@ def trace(output: np.ndarray, start: complex, heading: complex) -> Trace:
         corner = complex(column, row) * stride
         arms = output[ARMS, row, column].astype(np.float64) * WAY_UNIT_PX
         sides = corner + complex(*arms[:2]), corner + complex(*arms[2:])
-        onward = max(sides, key=lambda side: abs(side - before))
-        step = abs(onward - here)
-        before, here = here, onward
-        points.append(here)
+        # One of them leads back to where this walk came from.
+        behind = _arm_behind(walked)
+        onward = max(sides, key=lambda side: abs(side - behind))
+        step, here = abs(onward - here), onward
+        walked.append(here)
         if step < ARRIVED_PX:
             whole = True
             break
-    return Trace(tuple(points), _arrow(output, here), whole)
+    return Trace(tuple(walked[2:]), _arrow(output, here), whole)

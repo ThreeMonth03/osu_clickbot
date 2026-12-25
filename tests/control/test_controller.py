@@ -20,7 +20,7 @@ def straight(to_the_end, turns=False):
     """The way of a slider on a line; the sign tells left from right."""
     side = 1 if to_the_end > 0 else -1
     steps = tuple(complex(side * min(px, abs(to_the_end))) for px in WAY_PX)
-    return Way(steps, 1.0 if turns else -1.0, 0.1)
+    return Way(steps, 1.0 if turns else -1.0, True)
 
 
 def run(controller, tracks, until, ball_at=lambda now: [], spinning=False):

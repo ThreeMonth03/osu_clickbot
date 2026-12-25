@@ -19,15 +19,16 @@ from osu_vision.frame import (
     SIZE,
     SIZE_UNIT_PX,
     SPIN,
-    TURNS,
     WAY,
-    WAY_DOUBT,
+    WAY_PX,
     WAY_UNIT_PX,
     WIDTH,
 )
+from osu_vision.perception.tracing import trace
 
 # More than dense AR0 scenes ever show; bounds the work on odd screens.
 MOST_PEAKS = 32
+GUESSED_PX = WAY_PX[2]  # Guesses are good up to here.
 MOST_ASIDE = -10.0, 10.0  # In cells; notes of a stack move aside.
 # Approach values at which a finished network knows its typical error.
 BIAS_KNOTS = np.linspace(0.05, 0.95, 10)
@@ -46,12 +47,13 @@ class Network(Protocol):
 class Way:
     """Where a slider goes from its head, or from its ball.
 
-    One step per distance of `frame.WAY_PX`, as x + iy in frame pixels.
+    Its steps lead to points further and further along, as x + iy in frame
+    pixels from the start.
     """
 
     steps: tuple[complex, ...]
-    turns: float  # Above 0 if the ball comes back from the end.
-    doubt: float  # The expected error, as a share of the distance.
+    turns: float  # Above 0 if the ball comes back from the end; log odds.
+    whole: bool  # Whether the last step is known to be the end.
 
 
 @dataclass(frozen=True)
@@ -91,13 +93,16 @@ def _peaks(
     ]
 
 
-def _way(cell: np.ndarray) -> Way:
+def _way(output: np.ndarray, cell: np.ndarray, spot: complex) -> Way:
+    """Along the body as far as it shows, else as the network guesses."""
     across, down = cell[WAY].reshape(-1, 2).T.astype(np.float64) * WAY_UNIT_PX
-    return Way(
-        tuple((across + 1j * down).tolist()),
-        float(np.clip(cell[TURNS], -4, 4)),
-        float(np.exp(np.clip(cell[WAY_DOUBT], -4, 2))),
-    )
+    guess = tuple((across + 1j * down).tolist())
+    found = trace(output, spot, guess[0])
+    steps = tuple(point - spot for point in found.points)
+    if found.whole:
+        return Way(steps, float(np.clip(found.turns, -4, 4)), True)
+    followed = abs(steps[-1]) if steps else 0.0
+    return Way(steps if followed > GUESSED_PX else guess, 0.0, False)
 
 
 def decode(
@@ -120,17 +125,18 @@ def decode(
             cell = output[:, row, column]
             slides = channel == BALL or cell[IS_SLIDER] > 0
             dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *MOST_ASIDE)
+            x, y = float((column + dx) * stride), float((row + dy) * stride)
             found.append(
                 Detection(
-                    float((column + dx) * stride),
-                    float((row + dy) * stride),
+                    x,
+                    y,
                     score,
                     approach_of(cell),
                     bool(cell[IS_SLIDER] > 0),
                     float(np.exp(np.clip(cell[DOUBT], -7, 0))),
                     bool(cell[HIDDEN] > 0),
                     float(cell[SIZE]) * SIZE_UNIT_PX,
-                    _way(cell) if slides else None,
+                    _way(output, cell, complex(x, y)) if slides else None,
                 )
             )
         return found

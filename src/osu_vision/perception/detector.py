@@ -175,7 +175,7 @@ def detector_loss(output, target, weight):
         + 2 * (size * heads).sum() / head_count
         + 0.3 * (trait.sum(1) * heads).sum() / head_count
         + _way_loss(output, target, positive[:, BALL], heads)
-        + _body_loss(output, target, weight[:, BODY])
+        + 0.25 * _body_loss(output, target, weight[:, BODY])
     )
 
 
