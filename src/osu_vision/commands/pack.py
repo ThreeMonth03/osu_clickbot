@@ -36,8 +36,13 @@ RUNTIME_WITHOUT = (
     "pydoc_data",
     "venv",
 )
-# Reading and writing videos is all this library is for.
-PACKAGES_WITHOUT = "__pycache__", "_virtualenv*", "opencv_videoio_ffmpeg*"
+PACKAGES_WITHOUT = (
+    "__pycache__",
+    "_virtualenv*",
+    "opencv_videoio_ffmpeg*",  # Only reads and writes videos.
+    "sympy*",  # ONNX Runtime needs it to change networks, not to run them.
+    "mpmath*",  # And this only serves the one above.
+)
 
 
 def pack(

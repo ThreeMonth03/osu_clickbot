@@ -8,7 +8,9 @@ export PYTHONDONTWRITEBYTECODE=1
 ALL=(lint types layers unused complexity secrets packages tests)
 code=(src scripts tests)
 
-tool() { uv run --project dependencies/lint --frozen --quiet "$@"; }
+tool() {
+  uv run --project dependencies --only-group checks --frozen --quiet "$@"
+}
 
 lane_lint() {
   tool ruff check --no-cache "${code[@]}"
@@ -24,8 +26,8 @@ lane_unused() { tool vulture "${code[@]}" --min-confidence 100; }
 lane_complexity() {
   tool complexipy "${code[@]}" --max-complexity-allowed 15 --failed
   local long
-  long=$(find "${code[@]}" -name '*.py' -exec awk \
-    'ENDFILE { if (FNR > 1000) print FILENAME ": " FNR " lines" }' {} +)
+  long=$(find "${code[@]}" -name '*.py' -exec wc -l {} + |
+    awk '$1 > 1000 && $2 != "total" { print $2 ": " $1 " lines" }')
   if [[ -n "$long" ]]; then
     echo "$long"
     return 1
@@ -33,15 +35,22 @@ lane_complexity() {
 }
 
 # Everything Git would publish: tracked files and new ones it does not ignore.
-published() { git ls-files -z --cached --others --exclude-standard; }
+# The container of `make ci-dev` holds a commit, and nothing else.
+published() {
+  if [[ -e .git ]]; then
+    git ls-files -z --cached --others --exclude-standard
+  else
+    find . -type f -printf '%P\0'
+  fi
+}
 
 lane_secrets() {
   local found
   # Both lists hold a checksum in every entry, and nothing secret.
-  local checksums='^(dependencies/lint/uv.lock|src/osu_vision/datasets/library.json)$'
+  local checksums='^(dependencies/uv.lock|src/osu_vision/datasets/library.json)$'
   found=$(published | grep -zvE "$checksums" |
-    xargs -0 uv run --project dependencies/lint --frozen --quiet \
-      detect-secrets-hook) || {
+    xargs -0 uv run --project dependencies --only-group checks --frozen \
+      --quiet detect-secrets-hook) || {
     echo "$found"
     return 1
   }
@@ -53,13 +62,16 @@ lane_secrets() {
   fi
 }
 
-# Known vulnerabilities in the runtime locks and in the check tools.
+# Known vulnerabilities in the packages of every group.
 lane_packages() {
   local status=0
-  for lock in dependencies/wsl.lock dependencies/windows.txt; do
-    echo "== $lock"
-    # The +cu126 build tag is not on PyPI; the advisory data has no tag.
-    sed 's/+cu[0-9]*//' "$lock" |
+  for group in linux windows container checks; do
+    echo "== $group"
+    # Without markers, or a Linux machine would skip what Windows gets. The
+    # build tag of PyTorch is not on PyPI; the advisory data has no tag.
+    uv export --project dependencies --frozen --only-group "$group" \
+      --no-hashes --no-header --no-annotate --quiet |
+      sed 's/ ;.*//; s/+c[a-z0-9]*$//' |
       tool pip-audit --disable-pip --no-deps --progress-spinner off \
         --requirement /dev/stdin || status=1
   done

@@ -6,7 +6,8 @@
 osu_clickbot/
 ├── scripts/
 │   ├── osu_lab.py          唯一的指令入口
-│   ├── ci/check.sh         所有檢查
+│   ├── install.sh          安裝兩邊的套件（make install）
+│   ├── ci/                 所有檢查，以及在容器裡執行（make ci-dev）
 │   └── windows/            PowerShell 工具
 ├── src/osu_vision/
 │   ├── capture/            Windows：找視窗、擷取畫面與遊戲聲音、量測（唯讀）
@@ -20,7 +21,7 @@ osu_clickbot/
 │   ├── commands/           每個子指令的參數與輸出
 │   └── frame.py modes.py paths.py stats.py workers.py   共用的畫面規格、執行模式、路徑、統計、子程序
 ├── tests/                  對應 src/osu_vision 的領域
-├── dependencies/           執行環境與檢查工具的鎖定版本
+├── dependencies/           所有套件的鎖定版本，以及檢查用的映像檔
 ├── docs/
 ├── data/                   不進 Git：beatmaps、calibration、captured、charts、goal、labeled
 └── artifacts/              不進 Git：models、checkpoints、reports、previews、runs、archive
@@ -37,6 +38,7 @@ osu_clickbot/
 | 新的真實譜面 | `datasets/library.json`；同一首歌只能出現在一個用途 |
 | 新的譜面類型 | `datasets/patterns.py`，並在 `evaluation/exam.py` 加考題 |
 | 訓練進度 | `artifacts/checkpoints`；訓練程式自己管理 |
+| 新的套件 | `dependencies/pyproject.toml` 裡用得到它的那一組 |
 | 路徑 | `paths.py`，不在別處拼字串 |
 | 模型、報告、預覽圖 | `artifacts/models`、`reports`、`previews` |
 | 有日期的量測 | `docs/measurements/<日期>-<主題>.md`，之後不改寫數字 |
