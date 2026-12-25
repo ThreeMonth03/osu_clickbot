@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 
@@ -20,7 +21,14 @@ UNKNOWN_PREEMPT_MS = 700.0  # Until the first notes show the real one.
 RATES = 1 / 2700, 1 / 200
 # One clearly seen note reaches this weight; a long mistake gets no more.
 MOST_WEIGHT = 2e8
-Slope = tuple[float, float]  # Approach lost per ms, and its weight.
+
+
+class Slope(NamedTuple):
+    """How fast the approach of one note fell."""
+
+    per_ms: float
+    weight: float
+    radius: float  # Of the note: what is not one has another size.
 
 
 @dataclass(frozen=True)
@@ -53,6 +61,17 @@ class Tracking:
     rate_error: float = 0.03  # Relative uncertainty of a well known rate.
     # With HD the slope of a note misleads: rely on the map's rate instead.
     cut_rate_error: float = 0.005
+    # All notes of a map are equally large. The flash of a hit is larger, and
+    # what looks like a note inside a spinner is smaller.
+    size_error: float = 0.04
+    fewest_sizes: int = 3  # Notes until their size counts as known.
+    # The cursor waits on a note before the press, and hides one this small.
+    tiny_px: float = 7.5
+    covered_ms: float = 120.0
+    # With HD a note fades while the next one of a stream still shows, almost
+    # on the same spot. Its readings must not drag a well known note along.
+    sure_after: int = 12  # Readings until the hit time counts as known.
+    sure_ms: float = 30.0
 
 
 @dataclass
@@ -61,6 +80,7 @@ class Track:
 
     x: float
     y: float
+    radius: float = 18.0
     born_ms: float = 0.0
     last_seen_ms: float = 0.0
     samples: list[tuple[float, float, float]] = field(default_factory=list)
@@ -112,7 +132,9 @@ class HitTracker:
         self.tracks: list[Track] = []
         self.rate: float | None = None  # Approach progress lost per ms.
         self._rate_error = 0.2
-        self._radii: deque[float] = deque(maxlen=200)
+        self.radius = 18.0  # Of the notes in frame pixels, as far as seen.
+        # One vote per note: a long spinner must not outvote the notes.
+        self._sizes: deque[float] = deque(maxlen=40)
         # Of notes that left: seen up to the hit, and cut short by HD.
         self._slopes: tuple[deque[Slope], deque[Slope]] = (
             deque(maxlen=60),
@@ -123,7 +145,8 @@ class HitTracker:
         """Add one frame and return tracks ordered by predicted hit time."""
         for track, head in self._pair(now_ms, heads):
             self._measure(track, head, now_ms)
-            self._radii.append(head.radius)
+        if sizes := [*self._sizes, *(track.radius for track in self.tracks)]:
+            self.radius = float(np.median(sizes))
         for track in self.tracks:
             seen = track.last_seen_ms == now_ms
             if seen or not self._faded(track, now_ms):
@@ -144,13 +167,14 @@ class HitTracker:
         ]
         return self._without_ghosts(ready)
 
-    @property
-    def radius(self) -> float:
-        """The circle size of this map in frame pixels, as far as seen."""
-        return float(np.median(self._radii)) if self._radii else 18.0
+    def _fits(self, radius: float) -> bool:
+        """Whether something this large may be a note of this map."""
+        if len(self._sizes) < self.tracking.fewest_sizes:
+            return True
+        return abs(radius / self.radius - 1) < self.tracking.size_error
 
     def _faded(self, track: Track, now_ms: float) -> bool:
-        """Whether HD or FL explains that this note is out of sight."""
+        """Whether HD, FL or the cursor explains that a note is not seen."""
         limits = self.tracking
         if track.hit_ms is None:  # Too few readings to know when it is due.
             return False
@@ -161,7 +185,9 @@ class HitTracker:
         near = track.samples[-1][1] < limits.fades_below
         seen_ms = track.samples[-1][0] - track.samples[0][0]
         long = seen_ms * (self.rate or 0) > limits.watched
-        return known or (track.hidden_votes > 0 and near and long)
+        waited = track.due_ms - track.last_seen_ms < limits.covered_ms
+        covered = self.radius < limits.tiny_px and waited and long
+        return known or covered or (track.hidden_votes > 0 and near and long)
 
     def _lit(self, track: Track, now_ms: float) -> bool:
         """With FL: the light is right here, so the note should be seen."""
@@ -193,7 +219,10 @@ class HitTracker:
     def _believed(self, track: Track) -> bool:
         enough = len(track.samples) >= self.tracking.confirm
         steady = track.presence >= self.tracking.presence
-        return enough and steady and track.hit_ms is not None
+        # Rings tell notes apart well enough, and notes that cover each other
+        # may look larger than they are.
+        real = track.hidden_votes <= 0 or self._fits(track.radius)
+        return enough and steady and real and track.hit_ms is not None
 
     def _without_ghosts(self, tracks: list[Track]) -> list[Track]:
         """Of tracks that cannot both be real, keep the surest; by time."""
@@ -239,7 +268,7 @@ class HitTracker:
                 pairs.append((self.tracks[t], heads[h]))
         for h, head in enumerate(heads):
             if h not in used_heads:
-                track = Track(head.x, head.y, now_ms, now_ms)
+                track = Track(head.x, head.y, head.radius, now_ms, now_ms)
                 self.tracks.append(track)
                 pairs.append((track, head))
         return pairs
@@ -265,7 +294,18 @@ class HitTracker:
         # The same reading error means more milliseconds at a low AR.
         doubt = limits.match_doubt * head.doubt / rate
         allowed = near + limits.match_share * ahead + doubt
+        if self._sure(track):
+            drift = abs(now_ms + ahead - track.due_ms)
+            if drift > limits.sure_ms + doubt:
+                return np.inf
         return distance / reach + gap / allowed if gap < allowed else np.inf
+
+    def _sure(self, track: Track) -> bool:
+        """Whether a note with HD is known better than any single reading."""
+        limits = self.tracking
+        rated = len(self._sizes) >= limits.fewest_sizes
+        seen = len(track.samples) >= limits.sure_after
+        return track.hidden_votes > 0 and rated and seen and not track.done
 
     @staticmethod
     def _expected(track: Track, now_ms: float, rate: float) -> float:
@@ -286,6 +326,7 @@ class HitTracker:
         blend = 1 / min(8, len(track.samples) + 1)
         track.x += (head.x - track.x) * blend
         track.y += (head.y - track.y) * blend
+        track.radius += (head.radius - track.radius) * blend
         track.slider_votes += 1 if head.is_slider else -1
         track.hidden_votes += 1 if head.hidden else -1
         overdue = track.hit_ms is not None and now_ms > track.hit_ms
@@ -303,12 +344,16 @@ class HitTracker:
             waiting = not track.done and self._faded(track, now_ms)
             if recent or waiting:
                 kept.append(track)
-            elif (slope := self._slope(track)) is not None:
+                continue
+            if len(track.samples) >= self.tracking.confirm:
+                self._sizes.append(track.radius)
+            slope = self._slope(track)
+            if slope is not None:
                 self._slopes[track.hidden_votes > 0].append(slope)
         self.tracks = kept
 
     @staticmethod
-    def _slope(track) -> Slope | None:
+    def _slope(track: Track) -> Slope | None:
         """How fast one track's approach falls, and how much to trust it."""
         if len(track.samples) < 4:
             return None
@@ -322,23 +367,29 @@ class HitTracker:
             return None
         a = a - np.average(a, weights=weight)
         slope = -float((weight * t * a).sum()) / spread
-        return slope, min(spread, MOST_WEIGHT)
+        return Slope(slope, min(spread, MOST_WEIGHT), track.radius)
 
     def _fit_rate(self):
         # Every object in a map shares one approach rate, so slopes are pooled.
         found: tuple[list[Slope], list[Slope]] = ([], [])
         for track in self.tracks:
-            if (slope := self._slope(track)) is not None:
+            slope = self._slope(track)
+            if slope is not None:
                 found[track.hidden_votes > 0].append(slope)
         whole, cut = (
-            sorted(s for s in [*old, *new] if RATES[0] < s[0] < RATES[1])
+            sorted(
+                slope
+                for slope in [*old, *new]
+                if RATES[0] < slope.per_ms < RATES[1]
+                and self._fits(slope.radius)
+            )
             for old, new in zip(self._slopes, found, strict=True)
         )
         # HD shows only the first half of an approach, which makes it seem
         # slow. It spares the first note of a map, and one is enough.
-        enough = sum(weight for _, weight in whole) >= MOST_WEIGHT / 2
+        enough = sum(slope.weight for slope in whole) >= MOST_WEIGHT / 2
         if pooled := whole if enough else sorted([*whole, *cut]):
-            slopes, weights = np.array(pooled).T
+            slopes, weights, _ = np.array(pooled).T
             total = np.cumsum(weights)
             self.rate = float(slopes[np.searchsorted(total, total[-1] / 2)])
             # A rate that rests on one or two notes may be far off.
