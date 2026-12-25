@@ -30,6 +30,10 @@ STRIDE = 2  # Frame pixels per cell; stream notes can be 5 pixels apart.
 # The later ones move aside to a free cell, and their offsets point back.
 FREE_CELLS, MOST_MOVES = 2, 4
 CROWD_WEIGHT = 4  # Few notes are stacked, and they are the hard ones.
+# Notes of a tight stream lie 2 to 4 cells apart. Wide peaks would run into
+# each other there, and the network would take three notes for two.
+PEAK, NARROWEST, OF_THE_GAP = 1.4, 0.7, 0.4
+STREAM_CELLS, STREAM_WEIGHT = 5, 2
 ROWS, COLUMNS = HEIGHT // STRIDE, WIDTH // STRIDE
 _YY, _XX = np.mgrid[:ROWS, :COLUMNS].astype(np.float32)
 
@@ -40,6 +44,13 @@ def _around(cell, reach: int) -> tuple[slice, slice]:
         slice(max(0, row - reach), row + reach + 1),
         slice(max(0, column - reach), column + reach + 1),
     )
+
+
+def _importance(gap_px: float) -> int:
+    """How much a head counts, by the distance of the closest other one."""
+    if gap_px < FREE_CELLS * STRIDE:
+        return CROWD_WEIGHT
+    return STREAM_WEIGHT if gap_px < STREAM_CELLS * STRIDE else 1
 
 
 # In light radii: where notes get hard to see, where the target ends, darkness.
@@ -69,7 +80,7 @@ class Labels:
         inside = 0 <= column < COLUMNS and 0 <= row < ROWS
         return (row, column) if inside else None
 
-    def _peak(self, channel, cell, sigma=1.4):
+    def _peak(self, channel, cell, sigma=PEAK):
         row, column = cell
         rows, columns = _around(cell, int(3 * sigma) + 1)
         gap = (_XX[rows, columns] - column) ** 2
@@ -130,20 +141,28 @@ class Labels:
         cell = self._free_cell(point)
         if not cell:
             return
-        # A fainter note close by must not silence this one.
-        self.weight[HEAD][_around(cell, 1)] = 1
-        for taken, spot in self._heads:
-            if np.hypot(*(spot - point)) < FREE_CELLS * STRIDE:
-                self.weight[HEAD][cell] = CROWD_WEIGHT
-                self.weight[HEAD][tuple(taken)] = CROWD_WEIGHT
         self._heads.append((np.array(cell), np.array(point, np.float64)))
-        self._peak(HEAD, cell)
         self._offset(cell, point)
         self.target[APPROACH][cell] = approach
         self.target[IS_SLIDER][cell] = way is not None
         self._way(cell, way)
         self.target[HIDDEN][cell] = hidden
         self.target[SIZE][cell] = self._size
+
+    def draw_heads(self) -> None:
+        """Mark the cells of all heads, once every one has its place."""
+        for cell, _ in self._heads:
+            # A fainter note close by must not silence any of them.
+            self.weight[HEAD][_around(cell, 1)] = 1
+        for index, (cell, spot) in enumerate(self._heads):
+            others = self._heads[:index] + self._heads[index + 1 :]
+            apart = min((np.hypot(*(c - cell)) for c, _ in others), default=9)
+            gap = min((np.hypot(*(s - spot)) for _, s in others), default=99)
+            sigma = float(np.clip(OF_THE_GAP * apart, NARROWEST, PEAK))
+            self._peak(HEAD, tuple(cell), sigma)
+            # The cells between two notes count as much as the notes do.
+            around = self.weight[HEAD][_around(cell, 1)]
+            np.maximum(around, _importance(gap), out=around)
 
     def ball(self, point, way: WayAhead | None = None):
         cell = self._cell(point)

@@ -337,3 +337,4 @@ def _label_heads(labels: Labels, heads, now, style: Style) -> None:
             labels.ignore_head(point)
     for head in clear:
         labels.head(*head)
+    labels.draw_heads()

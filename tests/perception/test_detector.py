@@ -92,6 +92,20 @@ def test_stacked_notes_count_more_than_lone_ones():
     assert sorted(labels.weight[HEAD][peaks]) == [1, 4, 4]
 
 
+def test_the_notes_of_a_tight_stream_have_peaks_of_their_own():
+    """Wide peaks ran together, and the network took three notes for two."""
+    objects = [
+        HitObject(CIRCLE, 200 + 10 * i, 200, 1100 + 60 * i, 1100 + 60 * i)
+        for i in range(5)
+    ]
+    heat = labels_of(objects, 1000).target[HEAD]
+    row = heat[np.argmax(heat.max(1))]
+    first, last = np.flatnonzero(row == 1)[[0, -1]]
+    inside = row[first : last + 1]
+    assert (inside == 1).sum() == 5
+    assert inside[inside < 1].max() < 0.75
+
+
 def test_notes_in_exactly_one_place_are_told_apart():
     objects = [HitObject(CIRCLE, 200, 200, t, t) for t in (1100, 1400)]
     heads, _, _ = decoded(labels_of(objects, 1000))
