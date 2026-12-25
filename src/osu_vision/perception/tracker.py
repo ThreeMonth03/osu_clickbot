@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from osu_vision.perception.reading import Detection, Way
+from osu_vision.perception.reading import Detection, Way, agreed
 
 UNKNOWN_PREEMPT_MS = 700.0  # Until the first notes show the real one.
 # Per ms: AR0 with HT is 1/2400, AR11 is 1/300.
@@ -117,22 +117,13 @@ class Track:
         return self.slider_votes > 0
 
     def add_way(self, way: Way) -> None:
-        """Of the latest whole readings, take the one that most agree with.
-
-        A slider grows at first, and other notes may hide a part of it.
-        """
+        """A slider grows, and others may hide it: the latest ones count."""
         if not way.whole:
             if not self.whole_ways:
                 self.way = way
             return
         self.whole_ways.append(way)
-        ends = [known.steps[-1] for known in self.whole_ways]
-        across = np.median([end.real for end in ends])
-        down = np.median([end.imag for end in ends])
-        apart = [abs(end - complex(across, down)) for end in ends]
-        nearest = self.whole_ways[int(np.argmin(apart))]
-        turns = float(np.mean([known.turns for known in self.whole_ways]))
-        self.way = Way(nearest.steps, turns, True)
+        self.way = agreed(self.whole_ways)
 
     @property
     def due_ms(self) -> float:

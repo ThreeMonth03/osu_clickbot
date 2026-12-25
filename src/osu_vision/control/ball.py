@@ -8,11 +8,12 @@ are milliseconds on the capture clock, points are complex frame pixels.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from itertools import pairwise
 from math import inf
 
-from osu_vision.perception.reading import Detection, Way
+from osu_vision.perception.reading import Detection, Way, agreed
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,9 @@ class Following:
     fastest_px_ms: float = 3.0
     sure_ms: float = 15.0  # Watched for this long, its speed is known.
     astray_px: float = 5.0  # So far beside a way, the ball proves it wrong.
-    head_counts: int = 5  # What was seen before it rolled, as readings.
+    readings: int = 7  # So many of its ways are compared.
+    head_counts: int = 2  # What was seen before it rolled, as readings.
+    end_px: float = 1.5  # The end may be this much further than it seems.
     surely_ends: float = -1.0  # Turning is this unlikely, as log odds.
 
 
@@ -97,8 +100,9 @@ class Ball:
         self._usual = speed
         self._travelled = 0.0  # Until it was seen last.
         self._behind = Line.through([spot])  # From the ball to the last turn.
-        self._ahead, self._whole = self._behind, False
-        self._forget_turn()
+        self._ahead = self._behind
+        # Whole ways as points on the frame; without any, no end is known.
+        self._ways: deque[Way] = deque(maxlen=self.following.readings)
         if way is not None:
             self._look_ahead(way, self.following.head_counts)
 
@@ -113,13 +117,18 @@ class Ball:
     @property
     def end_ms(self) -> float:
         """When it is over, as far as anybody can tell."""
-        if not self._whole or self._turning > self.following.surely_ends:
+        if not self._ways or self._turning > self.following.surely_ends:
             return inf
         if not self.speed or not self._ahead.length:
             return inf
         if self.seen_ms - self.start_ms < self.following.sure_ms:
             return inf
-        return self._since_ms + self._ahead.length / self.speed
+        left = self._ahead.length + self.following.end_px
+        return self._since_ms + left / self.speed
+
+    @property
+    def _turning(self) -> float:
+        return agreed(self._ways).turns if self._ways else 0.0
 
     @property
     def _turns(self) -> bool:
@@ -154,32 +163,33 @@ class Ball:
             end = self._ahead.corners[-1]
             self._travelled += self._ahead.length + abs(end - spot)
             # It goes back where it came from.
-            self._ahead, self._whole = self._behind, True
+            self._ahead = self._behind
             self._behind = Line.through([spot, end])
-            self._forget_turn()
+            self._ways.clear()
+            self._ways.append(Way(self._ahead.corners, 0.0, True))
+            self._ahead, _ = self._ahead.after(spot)
         else:
-            self._travelled += abs(step)
+            rest, off = self._ahead.after(spot)
+            if off > self.following.astray_px:
+                self._ways.clear()
+                self._travelled += abs(step)
+            else:  # Errors of the reading would only ever add up as steps.
+                self._travelled += self._ahead.length - rest.length
+            self._ahead = rest
             self._behind = Line.through([spot, *self._behind.corners])
         self.position, self.seen_ms, self.visible = spot, now_ms, True
-        self._ahead, off = self._ahead.after(spot)
-        if off > self.following.astray_px:
-            self._whole = False
         if ball.way is not None:
             self._look_ahead(ball.way)
 
-    def _forget_turn(self) -> None:
-        self._turning, self._readings = 0.0, 0
-
-    def _look_ahead(self, way: Way, readings: int = 1) -> None:
-        """Keep a whole way: with HD the slider fades while it is played."""
-        if not self._whole:
-            steps = (self.position + step for step in way.steps)
-            self._ahead = Line.through([self.position, *steps])
-            self._whole = way.whole
+    def _look_ahead(self, way: Way, count: int = 1) -> None:
+        """With HD the slider fades, so whole ways from before still count."""
+        here = self.position
+        points = here, *(here + step for step in way.steps)
         if way.whole:
-            self._readings += readings
-            share = readings / self._readings
-            self._turning += share * (way.turns - self._turning)
+            self._ways.extend([Way(points, way.turns, True)] * count)
+            points = agreed(self._ways).steps
+        if way.whole or not self._ways:
+            self._ahead, _ = Line.through(points).after(here)
 
 
 class Pace:

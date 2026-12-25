@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -54,6 +55,17 @@ class Way:
     steps: tuple[complex, ...]
     turns: float  # Above 0 if the ball comes back from the end; log odds.
     whole: bool  # Whether the last step is known to be the end.
+
+
+def agreed(ways: Sequence[Way]) -> Way:
+    """Of whole readings of one slider, the one that most agree with."""
+    ends = [way.steps[-1] for way in ways]
+    across = np.median([end.real for end in ends])
+    down = np.median([end.imag for end in ends])
+    apart = [abs(end - complex(across, down)) for end in ends]
+    nearest = ways[int(np.argmin(apart))]
+    turns = float(np.mean([way.turns for way in ways]))
+    return Way(nearest.steps, turns, True)
 
 
 @dataclass(frozen=True)
