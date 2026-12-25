@@ -1,13 +1,13 @@
 # osu vision lab
 
-看畫面打 osu!lazer 的 AI，可以再聽音樂節拍。它會找出物件、預測點擊時機，並規劃平滑的游標軌跡。
+看畫面打 osu!lazer 的 AI，可以再聽音樂節拍。它會找出物件、預測點擊時機、規劃平滑的游標軌跡，並操作滑鼠與鍵盤。
 
-**目前只觀察，不操作遊戲。** 專案沒有任何滑鼠或鍵盤執行器，也還沒有實際遊玩成績。實驗只使用隔離、未登入的 osu!lazer（`%USERPROFILE%\osu-ai-lab\lazer`）。
+實驗只使用隔離、未登入的 osu!lazer（`%USERPROFILE%\osu-ai-lab\lazer`），不上傳成績。用它連線遊玩違反 osu! 的規則，帳號可能被停權。
 
 ## 運作方式
 
 ```text
-Windows 擷取視窗 → 256×192 畫面 → CNN 找物件 → 追蹤縮圈、推算時機 → 規劃游標與按鍵（只輸出資料）
+Windows 擷取視窗 → 256×192 畫面 → CNN 找物件 → 追蹤縮圈、推算時機 → 排出接下來 60 毫秒的游標與按鍵 → Windows 照表操作
         └ 遊戲聲音 → 鼓點 → 節拍 ─────────────────┘ 微調時機（可關閉）
 ```
 
@@ -21,7 +21,22 @@ Windows 擷取視窗 → 256×192 畫面 → CNN 找物件 → 追蹤縮圈、�
 .venv/bin/python scripts/osu_lab.py
 ```
 
-### 觀察遊戲
+### 讓 AI 打
+
+1. 在隔離版的設定裡關閉「高精度滑鼠」，並使用預設按鍵 `Z`、`X`。
+2. 於 Windows PowerShell 執行：
+
+```powershell
+$repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
+& "$env:USERPROFILE\osu-ai-lab\.venv\Scripts\python.exe" "$repo\scripts\osu_lab.py" play --seconds 240
+```
+
+3. 30 秒內切回遊戲，開始要打的譜面。
+
+按 `Esc`、切換視窗或時間到就會停止。開 FL 模組時加上 `--flashlight`。結果在 `artifacts/runs/<時間>/`。
+
+### 只觀察
+
 
 在隔離版選好譜面，按 `F1` 開啟模組選單並選 Autoplay，按 `Enter` 開始。畫面上方要出現「Watching Autoplay」。再於 Windows PowerShell 執行：
 

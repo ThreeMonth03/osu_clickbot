@@ -90,7 +90,6 @@ class Receiver:
     def report(self) -> dict:
         return {
             "frames": len(self.costs_ms),
-            "mode": "shadow_no_inputs",
             "backend": self.policy.device,
             "inference_and_preprocess_ms": percentiles(self.costs_ms),
         }

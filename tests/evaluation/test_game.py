@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from osu_vision.control.controller import Command
+from osu_vision.control.command import Command
 from osu_vision.datasets.beatmap import CIRCLE, SLIDER, Chart, HitObject
 from osu_vision.datasets.style import lab_style
 from osu_vision.evaluation.exam import Case, Rig, Table

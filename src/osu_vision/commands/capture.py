@@ -1,13 +1,15 @@
 """Capture only the isolated osu client. Run with Windows Python.
 
 Frames go to the receiver, with the rhythm of the game's own sound if asked.
-No input is ever sent.
+Input is only sent with --play, which the `play` command adds.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import cv2
@@ -19,7 +21,10 @@ from osu_vision.capture.sound import SoundReader
 from osu_vision.capture.target import Target, find_target
 from osu_vision.capture.windows import displays
 from osu_vision.commands.options import add_port, check_bounds
+from osu_vision.modes import OBSERVED, PLAYED
 from osu_vision.paths import REPORTS
+from osu_vision.play.performer import Performer, Stage
+from osu_vision.play.stagehand import Guard, Prompter, Stagehand
 from osu_vision.transport.client import connect
 from osu_vision.transport.wsl import private_ipv4
 
@@ -67,8 +72,15 @@ def parse(arguments: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Also hear the game itself, and nothing else on this computer",
     )
+    parser.add_argument(
+        "--play",
+        action="store_true",
+        help="Carry out the answers with the mouse and the keys",
+    )
     args = parser.parse_args(arguments)
     check_bounds(parser, args)
+    if args.play and not args.playfield:
+        parser.error("--play needs --playfield to know where to point")
     return args
 
 
@@ -100,14 +112,30 @@ def snapshot(target: Target, geometry: dict, output: Path) -> None:
     print(json.dumps({**geometry, "image": str(image)}))
 
 
+@contextmanager
+def open_session(target: Target, args, ears) -> Iterator[Session]:
+    """Connect to the receiver, and to the mouse and keys if asked."""
+    with connect(args.host, args.port) as policy:
+        if not args.play:
+            yield Session(target, policy, ears)
+            return
+        from osu_vision.play.keys import WindowsHands, stop_key_down
+
+        guard = Guard(target, stop_key_down)
+        performer = Performer(WindowsHands(Stage(target.region)))
+        with Stagehand(performer, guard) as stagehand:
+            session = Session(guard, Prompter(policy, performer), ears)
+            yield session
+        session.result.played = stagehand.report()
+
+
 def observe(target: Target, args) -> tuple[Session, str | None]:
     """Capture until the time is up; also return what went wrong with sound."""
     camera = open_camera(target)
     reader = LatestFrame(camera)
     ears = SoundReader(target.pid) if args.sound else None
     try:
-        with connect(args.host, args.port) as policy:
-            session = Session(target, policy, ears)
+        with open_session(target, args, ears) as session:
             if ears:
                 ears.start()
             camera.start(
@@ -150,7 +178,7 @@ def main(arguments: list[str]) -> None:
     result = {
         **geometry,
         "requested_fps": args.fps,
-        "mode": "shadow_no_inputs",
+        "mode": PLAYED if args.play else OBSERVED,
         "sound_error": sound_error,
         **measured.as_dict(),
     }

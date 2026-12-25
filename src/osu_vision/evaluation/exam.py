@@ -1,8 +1,8 @@
 """The fixed SIMULATED exam every policy sits: jumps, streams, tech and more.
 
-The whole live pipeline plays in a closed loop: pixels, detector, tracker and
-controller, with uneven frames and delay. Practice charts use seeds training
-never sees; the real charts are held out entirely.
+The whole live pipeline plays in a closed loop: pixels, detector, tracker,
+pilot and performer, with uneven frames and delay. Practice charts use seeds
+training never sees; the real charts are held out entirely.
 """
 
 from __future__ import annotations
@@ -10,13 +10,16 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 import cv2
 import numpy as np
 import torch
 
-from osu_vision.control.controller import Controller
+from osu_vision.control.command import Command
+from osu_vision.control.controller import CENTRE, Controller
+from osu_vision.control.pilot import Pilot
 from osu_vision.datasets.beatmap import Chart, load_archive
 from osu_vision.datasets.mods import split_mods, with_mods
 from osu_vision.datasets.music import drum_onsets, song_onsets
@@ -31,8 +34,9 @@ from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
 from osu_vision.evaluation.game import Game
 from osu_vision.paths import BEATMAPS
 from osu_vision.perception.detector import load_detector
-from osu_vision.perception.perception import FLASHLIGHT, Perception
+from osu_vision.perception.perception import FLASHLIGHT, Perception, Sight
 from osu_vision.perception.rhythm import Rhythm
+from osu_vision.play.performer import Performer
 from osu_vision.workers import worker_pool
 
 EXAM_SEED = 990_000  # Training seeds stay far below.
@@ -64,7 +68,7 @@ class Rig:
     seconds: float = 20.0
     fps: float = 120.0
     jitter_ms: float = 1.5
-    delay_ms: float = 18.0  # From drawing a frame to acting on it.
+    delay_ms: float = 18.0  # From drawing a frame to having its schedule.
     rhythm: str = "off"  # Or "notes", or "sound".
     sound_late_ms: float = 25.0  # Unknown to the policy.
     device: str = "cpu"
@@ -219,7 +223,24 @@ class Table:
         )
 
 
+class _Hands:
+    """Hold the cursor and keys where the simulated game can see them."""
+
+    def __init__(self):
+        self.command = Command(*CENTRE, pressed=False, key=0)
+
+    def move(self, x: float, y: float) -> None:
+        self.command = replace(self.command, x=x, y=y)
+
+    def key(self, index: int, down: bool) -> None:
+        self.command = replace(self.command, pressed=down, key=index)
+
+
 CLOCK_MS = 10_000.0  # Capture clocks do not start at the chart's zero.
+
+
+def _look(perception: Perception, game: Game, now: float) -> Sight:
+    return perception.look(game.frame(now), now + CLOCK_MS)
 
 
 def play(case: Case, rig: Rig) -> dict:
@@ -231,7 +252,9 @@ def play(case: Case, rig: Rig) -> dict:
     model = load_detector(rig.checkpoint, rig.device)
     tracking = FLASHLIGHT if flashlight else None
     perception = Perception(model, rhythm, tracking)
-    controller = Controller(sweeps=flashlight)
+    pilot = Pilot(Controller(sweeps=flashlight))
+    hands = _Hands()
+    performer = Performer(hands)
     table = Table.set_up(case, rig)
     chart, game = table.chart, table.game
     rng = np.random.default_rng(rig.seed)
@@ -243,21 +266,23 @@ def play(case: Case, rig: Rig) -> dict:
             if table.sound:
                 times, strengths = table.sound.until(now)
                 perception.listen(times + CLOCK_MS, strengths)
-            sight = perception.look(game.frame(now), now + CLOCK_MS)
-            pending.append((now, sight))
+            schedule = pilot.plan(
+                now + CLOCK_MS, partial(_look, perception, game, now)
+            )
+            pending.append((now, schedule))
             gap = 1000 / rig.fps + rng.normal(0, rig.jitter_ms)
             next_frame += max(2.0, gap)
         while pending and pending[0][0] + rig.delay_ms <= now:
-            stamp, sight = pending.popleft()
-            controller.observe(stamp + CLOCK_MS, sight)
-        game.act(now, controller.command(now + CLOCK_MS))
-        if table.sound and len(controller.presses) > presses:
-            presses = len(controller.presses)
+            performer.take(pending.popleft()[1])
+        performer.act(now + CLOCK_MS)
+        game.act(now, hands.command)
+        if table.sound and len(performer.late_ms) > presses:
+            presses = len(performer.late_ms)
             table.sound.hit(now)
     return {
         "case": case.name,
         **game.report(),
-        "given_up": len(controller.given_up),
+        "given_up": len(pilot.controller.given_up),
         "beat_trusted": perception.rhythm.trusted,
     }
 
