@@ -26,7 +26,8 @@ class MotionLimits:
     acceleration_px_ms2: float = 0.25
 
 
-def _shorten(vector: complex, longest: float) -> complex:
+def shorten(vector: complex, longest: float) -> complex:
+    """The same direction, but no longer than this."""
     length = abs(vector)
     return vector if length <= longest else vector * (longest / length)
 
@@ -69,13 +70,13 @@ class Motion:
         wanted = self._planned_velocity(
             goal, goal_velocity, horizon, elapsed_ms
         )
-        wanted = _shorten(wanted, self._stoppable(goal, goal_velocity))
-        change = _shorten(
+        wanted = shorten(wanted, self._stoppable(goal, goal_velocity))
+        change = shorten(
             wanted - self.velocity,
             self.limits.acceleration_px_ms2 * elapsed_ms,
         )
         previous = self.velocity
-        self.velocity = _shorten(previous + change, self.limits.speed_px_ms)
+        self.velocity = shorten(previous + change, self.limits.speed_px_ms)
         self.acceleration = (self.velocity - previous) / elapsed_ms
         self.position += (previous + self.velocity) / 2 * elapsed_ms
 

@@ -147,6 +147,84 @@ def test_slider_is_held_and_followed_until_the_ball_disappears():
     assert_smooth(history)
 
 
+LEAD_MS, REACTION_MS, FRAME_MS = 17, 40, 25  # As measured in real play.
+
+
+def play_live(notes, ball_at, until, blind=()):
+    """Command with the delays of real play; times are those of the frames.
+
+    A frame changes what the hands do only `REACTION_MS` later, and what they
+    do shows `LEAD_MS` after that. The answer lists where the cursor shows.
+    """
+    controller, shown = Controller(Timing(lead_ms=LEAD_MS)), {}
+    for now in range(until):
+        frame_ms = now - REACTION_MS
+        if frame_ms >= 0 and frame_ms % FRAME_MS == 0:
+            unseen = frame_ms // FRAME_MS in blind
+            balls = [] if unseen else ball_at(frame_ms)
+            controller.observe(frame_ms, Sight(notes, balls, False))
+        shown[now + LEAD_MS] = controller.command(now)
+    return shown
+
+
+def rises(shown):
+    return [
+        t
+        for t in shown
+        if t - 1 in shown and shown[t].pressed > shown[t - 1].pressed
+    ]
+
+
+@pytest.mark.parametrize("slides", [1, 2, 3])
+def test_a_slider_is_kept_from_head_to_end_in_real_play(slides):
+    start, one_way, speed = 300, 240, 0.35
+    end = start + slides * one_way
+
+    def ball(now):
+        away = one_way - abs((now - start) % (2 * one_way) - one_way)
+        return [Detection(60 + speed * away, 80, 1.0)] * (start < now < end)
+
+    notes = [track(60, 80, start, slider=True), track(220, 180, end + 200)]
+    shown = play_live(notes, ball, end + 100, blind=(15, 19))
+    follow = 2.4 * 18  # The radius of the follow circle.
+    for now in range(start + 2, end - 36):
+        (spot,) = ball(now)
+        assert shown[now].pressed, now - start
+        away = np.hypot(shown[now].x - spot.x, shown[now].y - spot.y)
+        assert away < follow, now - start
+    assert len(rises(shown)) == 1
+
+
+def test_the_cursor_waits_at_a_slider_until_its_ball_is_seen():
+    """It used to set off for the next note, and to turn back at once."""
+    notes = [track(60, 80, 300, slider=True), track(230, 180, 500)]
+    shown = play_live(
+        notes, lambda now: [Detection(60, 80, 1.0)] * (330 < now < 440), 520
+    )
+    for now in range(300, 400):
+        assert np.hypot(shown[now].x - 60, shown[now].y - 80) < 9
+
+
+def test_a_ball_nobody_expected_is_not_pressed_for_over_the_next_note():
+    """The game would take the press for the next note, far too early."""
+    notes = [track(60, 80, 300), track(75, 80, 520)]
+    shown = play_live(
+        notes, lambda now: [Detection(66, 80, 1.0)] * (300 < now < 450), 560
+    )
+    assert rises(shown) == pytest.approx([300, 520], abs=1)
+
+
+def test_spinning_goes_on_between_two_frames():
+    reaction_ms, frame_ms = 58, 38  # One frame in twenty takes this long.
+    controller = Controller(Timing(lead_ms=LEAD_MS))
+    pressed = []
+    for now in range(400):
+        if now >= reaction_ms and (now - reaction_ms) % frame_ms == 0:
+            controller.observe(now - reaction_ms, Sight([], [], True))
+        pressed.append(controller.command(now).pressed)
+    assert all(pressed[reaction_ms:])
+
+
 def test_spinner_rotates_around_the_centre_while_holding():
     history = run(Controller(), [], 700, spinning=True)
     turning = np.array(
