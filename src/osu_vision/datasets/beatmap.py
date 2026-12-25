@@ -223,7 +223,8 @@ def _hit_object(parts: list[str], clock: _SliderClock) -> HitObject | None:
         path = slider_path(parts[5], np.array([x, y]), length)
         return HitObject(SLIDER, x, y, start, end, new_combo, path, slides)
     if flags & 8:
-        return HitObject(SPINNER, 256, 192, start, float(parts[5]), True)
+        end = max(start, float(parts[5]))  # The game allows the reverse.
+        return HitObject(SPINNER, 256, 192, start, end, True)
     if flags & 1:
         return HitObject(CIRCLE, x, y, start, start, new_combo)
     return None

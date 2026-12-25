@@ -45,3 +45,9 @@ def test_paths_are_evenly_spaced_and_have_requested_length(curve):
     assert path[0] == pytest.approx([0, 0], abs=1e-3)
     assert steps.sum() == pytest.approx(120, rel=0.02)
     assert steps.max() < steps.mean() * 1.2
+
+
+def test_a_spinner_that_ends_before_it_begins_lasts_no_time():
+    text = CHART + "256,192,5000,12,0,4999\n"
+    chart = parse_chart(text)
+    assert chart.objects[-1].start_ms == chart.objects[-1].end_ms == 5000

@@ -41,6 +41,17 @@ def test_families_differ_the_way_their_names_say():
     )
 
 
+def test_extreme_sliders_are_very_long_or_very_fast():
+    chart = practice_chart("extreme slider", np.random.default_rng(3), 120)
+    sliders = [o for o in chart.objects if o.path is not None]
+    lasting = np.array([o.end_ms - o.start_ms for o in sliders])
+    lengths = [np.hypot(*np.diff(o.path, axis=0).T).sum() for o in sliders]
+    slides = np.array([o.slides for o in sliders])
+    fast = np.array(lengths) * slides / lasting > 1.1  # osu! pixels per ms
+    assert 0.2 < fast.mean() < 0.8
+    assert lasting[~fast].min() > 1000
+
+
 def chart_of(*objects):
     return Chart("t", 4, 9, 8, list(objects))
 

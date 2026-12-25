@@ -6,7 +6,12 @@ Every file is checked against the checksum in `datasets/library.json`.
 import argparse
 from collections import Counter
 
-from osu_vision.datasets.library import EXAM, TRAINING, fetch
+from osu_vision.datasets.library import (
+    EXAM,
+    TRAINING,
+    WORLD_CUP,
+    fetch,
+)
 
 
 def main(arguments: list[str]) -> None:
@@ -15,7 +20,7 @@ def main(arguments: list[str]) -> None:
     )
     parser.parse_args(arguments)
     counts = Counter()
-    for entry, outcome in fetch((TRAINING, EXAM)):
+    for entry, outcome in fetch((TRAINING, EXAM, WORLD_CUP)):
         counts["saved" if outcome == "ok" else "refused"] += 1
         if outcome != "ok":
             print(f"{entry.map} {entry.name}: {outcome}")
