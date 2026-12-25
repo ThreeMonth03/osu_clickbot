@@ -9,10 +9,11 @@ from torch import nn
 from osu_vision.frame import HISTORY_LAGS_MS
 from osu_vision.perception.detector import load_network
 from osu_vision.perception.perception import Eyes
-from osu_vision.perception.rings import RingReader
+from osu_vision.perception.rings import RADII, RingReader
 
-TASK = "ring_reader_v2"
-WIDTH, LINES = 32, 2  # The lines are RING and EDGE.
+TASK = "ring_reader_v3"
+WIDTH, LINES = 32, 3  # The lines are RING, EDGE and FADED.
+COARSE = 4  # Neighbouring radii that the view of the whole takes together.
 
 
 def _halved(inputs, outputs):
@@ -41,20 +42,31 @@ class RingNetwork(nn.Module):
             _halved(WIDTH, 2 * WIDTH),
             _halved(2 * WIDTH, 2 * WIDTH),
         )
-        last = nn.Conv1d(3 * WIDTH, LINES, 5, 1, 2)
         self.outwards = nn.Sequential(
             _along(6 * WIDTH, 3 * WIDTH, 5),
             _along(3 * WIDTH, 3 * WIDTH, 9),
-            last,
         )
+        self.lines = nn.Conv1d(3 * WIDTH, LINES, 5, 1, 2)
         # Start from "no line here", since almost every radius is empty.
-        nn.init.constant_(last.get_parameter("bias"), -4.0)
+        nn.init.constant_(self.lines.get_parameter("bias"), -4.0)
+        # How far a note has faded shows near it, not where a ring would be.
+        self.whole = nn.Sequential(
+            nn.Conv1d(3 * WIDTH, 48, 1),
+            nn.ReLU(inplace=True),
+            nn.AvgPool1d(COARSE),
+            nn.Flatten(),
+            nn.Linear(48 * (RADII // COARSE), 256),
+            nn.ReLU(inplace=True),
+            nn.Linear(256, RADII),
+        )
 
     def forward(self, x):
         x = self.around(x)
         # A ring is there from every angle: its faintest part counts too.
         x = torch.cat([x.mean(2), x.amax(2), x.amin(2)], 1)
-        return self.outwards(x)
+        x = self.outwards(x)
+        rings, faded = self.lines(x).split((LINES - 1, 1), 1)
+        return torch.cat([rings, faded + self.whole(x)[:, None]], 1)
 
 
 def save_rings(path, model: RingNetwork) -> None:

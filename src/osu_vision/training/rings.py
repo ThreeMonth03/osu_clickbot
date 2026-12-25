@@ -1,4 +1,4 @@
-"""Train the network that lists the approach rings around a note.
+"""Train the network that tells the notes on one spot apart.
 
 It learns from the clips and the recordings that the detector learns from,
 unrolled by the very code that live play uses. The same parts are held out.
@@ -37,6 +37,8 @@ from osu_vision.perception.ring_network import (
 from osu_vision.perception.rings import (
     ANGLES,
     EDGE,
+    FADED,
+    FADED_SEEN,
     RADII,
     RING,
     bin_at,
@@ -70,8 +72,9 @@ from osu_vision.workers import worker_pool
 # here up to the first distance, and as another note's from the second on.
 HERE, ELSEWHERE = (0.15, 1.5), (0.28, 3.0)  # In radii, but at least pixels.
 FAINT = 0.92  # An approach from which on a ring is too faint to demand.
-LINE_WIDTH = 0.9  # Of the target, in bins.
-CLOSE = 2.0  # A ring read this many bins off still counts as found.
+LINE_WIDTH, FADED_WIDTH = 0.9, 2.0  # Of the target, in bins.
+# A ring read this many bins off still counts as found, and with HD.
+CLOSE, FADED_CLOSE = 2.0, 4.0
 # How far off the detector is: mostly little, at times more, and in size.
 AIM_ERRORS_PX, POOR_SHARE, SIZE_ERROR = (1.2, 0.3), 0.25, 0.04
 BESIDE_SHARE, BESIDE_PX = 0.35, (2.5, 14.0)  # Places next to a note.
@@ -81,7 +84,7 @@ _BINS = np.arange(RADII)
 
 @dataclass(frozen=True)
 class Settings:
-    chunks: int = 5000
+    chunks: int = 8000
     chunk: int = 256  # Clips drawn together by one worker.
     batches: int = 3  # Per chunk; the number of notes varies.
     real_per_chunk: int = 240  # Recorded notes.
@@ -96,23 +99,23 @@ class Note:
     y: float
     approach: float
     radius: float
+    hidden: bool = False  # Without a ring, as with HD.
 
 
 def notes_of(target: np.ndarray) -> list[Note]:
-    """The labelled notes with an approach ring, from the detector's maps."""
+    """The labelled notes, from the maps that the detector learns."""
     notes = []
     for row, column in np.argwhere(target[HEAD] == 1):
         cell = target[:, row, column].astype(np.float64)
-        if cell[HIDDEN]:
-            continue
         x, y = column + cell[OFFSET_X], row + cell[OFFSET_Y]
         radius = cell[SIZE] * SIZE_UNIT_PX
-        notes.append(Note(x * STRIDE, y * STRIDE, cell[APPROACH], radius))
+        place = x * STRIDE, y * STRIDE
+        notes.append(Note(*place, cell[APPROACH], radius, cell[HIDDEN] > 0))
     return notes
 
 
-def _line(place: float) -> np.ndarray:
-    return np.exp(-((_BINS - place) ** 2) / (2 * LINE_WIDTH**2))
+def _line(place: float, width: float = LINE_WIDTH) -> np.ndarray:
+    return np.exp(-((_BINS - place) ** 2) / (2 * width**2))
 
 
 def answer(
@@ -126,6 +129,9 @@ def answer(
     wanted = np.zeros((LINES, RADII), np.float32)
     weight = np.ones((LINES, RADII), np.float32)
     weight[EDGE] = 0
+    # Where notes with HD are too faint to be labelled, nothing is known.
+    weight[FADED, bin_at(1 + RING_GROWTH * FADED_SEEN[1]) < _BINS] = 0
+    weight[FADED, bin_at(1 + RING_GROWTH * FADED_SEEN[0]) > _BINS] = 0
     for note in notes:
         away = np.hypot(note.x - place[0], note.y - place[1])
         here, elsewhere = (
@@ -135,11 +141,16 @@ def answer(
         if away > elsewhere:
             continue
         size = note.radius / assumed
-        ring = bin_at(size * (1 + RING_GROWTH * note.approach))
+        ring = 1 + RING_GROWTH * note.approach
+        kind, spot, width = (
+            (FADED, bin_at(ring), FADED_WIDTH)
+            if note.hidden
+            else (RING, bin_at(size * ring), LINE_WIDTH)
+        )
         if away > here or note.approach > FAINT:
-            weight[RING, np.abs(_BINS - ring) < 3] = 0
+            weight[kind, np.abs(_BINS - spot) < 3 * width] = 0
         else:
-            wanted[RING] = np.maximum(wanted[RING], _line(ring))
+            wanted[kind] = np.maximum(wanted[kind], _line(spot, width))
             wanted[EDGE] = _line(bin_at(size))
             weight[EDGE] = 1
     weight[wanted > 0.05] = 1
@@ -160,7 +171,7 @@ def places_of(notes: list[Note], rng: np.random.Generator) -> np.ndarray:
 
 def examples(pixels, targets, rng: np.random.Generator) -> Arrays:
     """Unrolled pictures, wanted answers and weights for some clips."""
-    # With HD, or in a break, there may be no ring in any of them.
+    # In a break there may be no note in any of them.
     pictures = [np.empty((0, ANGLES, RADII, pixels.shape[3]), np.uint8)]
     wanted, weights = [], []
     for clip, target in zip(pixels, targets, strict=True):
@@ -219,17 +230,17 @@ def ring_loss(odds, wanted, weight):
     return (weight * wrong * error).sum() / len(odds)
 
 
-def mistakes(odds, wanted, weight) -> tuple[int, int, int]:
-    """Count the rings, those not listed, and those listed but not there."""
-    centres = np.nonzero(wanted > np.exp(-0.5 / (2 * LINE_WIDTH**2)))[0]
+def mistakes(odds, wanted, weight, close: float) -> tuple[int, int, int]:
+    """Count the lines, those not listed, and those listed but not there."""
+    beside = np.pad(wanted, 1)
+    peaks = (wanted > 0.7) & (wanted >= beside[:-2]) & (wanted > beside[2:])
+    lines = np.nonzero(peaks)[0]
     found = [bin_at(radius) for radius, _ in listed(odds)]
-    # Next to each other, two bins may both be a ring's highest.
-    rings = [c for c in centres if c - 1 not in centres]
-    missed = sum(all(abs(f - c) > CLOSE for f in found) for c in rings)
+    missed = sum(all(abs(f - c) > close for f in found) for c in lines)
     invented = sum(
         weight[round(f)] == 1 and wanted[round(f)] < 0.1 for f in found
     )
-    return len(rings), missed, invented
+    return len(lines), missed, invented
 
 
 class Trainer(Learner):
@@ -254,22 +265,23 @@ class Trainer(Learner):
         return network
 
     def examine(self, arrays: Arrays) -> dict:
-        """The loss, and shares of all rings, on clips never trained on."""
-        losses, counts = [], np.zeros(3)
-        for odds, wanted, weight in self.answers(arrays, 512):
-            losses.append(ring_loss(odds, wanted, weight).item())
-            rows = (
-                part[:, RING].cpu().numpy() for part in (odds, wanted, weight)
-            )
-            for row in zip(*rows, strict=True):
-                counts += mistakes(*row)
-        # Plain numbers: a checkpoint holds them, and loads nothing else.
-        rings, missed, invented = counts.tolist()
-        return {
-            "held_out": round(float(np.mean(losses)), 4),
-            "missed": round(missed / rings, 4),
-            "invented": round(invented / rings, 4),
-        }
+        """The loss, and shares of all notes, on clips never trained on."""
+        losses = []
+        kinds = {"ring": (RING, CLOSE), "faded": (FADED, FADED_CLOSE)}
+        counts = {name: np.zeros(3) for name in kinds}
+        for answer in self.answers(arrays, 512):
+            losses.append(ring_loss(*answer).item())
+            for name, (line, close) in kinds.items():
+                rows = (part[:, line].cpu().numpy() for part in answer)
+                for odds, wanted, weight in zip(*rows, strict=True):
+                    counts[name] += mistakes(odds, wanted, weight, close)
+        entry = {"held_out": round(float(np.mean(losses)), 4)}
+        for name, count in counts.items():
+            # Plain numbers: a checkpoint holds them, and loads nothing else.
+            lines, missed, invented = count.tolist()
+            entry[f"{name}_missed"] = round(missed / max(1, lines), 4)
+            entry[f"{name}_invented"] = round(invented / max(1, lines), 4)
+        return entry
 
 
 def mix(number: int, fresh: Arrays, real: Arrays, settings) -> list[Batch]:

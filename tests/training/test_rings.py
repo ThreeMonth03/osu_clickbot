@@ -6,6 +6,7 @@ from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.perception.rings import (
     ANGLES,
     EDGE,
+    FADED,
     RADII,
     RING,
     bin_at,
@@ -36,8 +37,9 @@ def test_notes_come_back_out_of_the_labels_even_from_a_stack():
     drawn = [(100.4, 80.2, 0.2), (101.9, 81.8, 0.4), (30.0, 40.0, 0.7)]
     for x, y, approach in drawn:
         labels.head((x, y), approach, False, False)
-    labels.head((200.0, 150.0), 0.5, False, True)  # HD: has no ring.
-    notes = notes_of(labels.target.astype(np.float16))
+    labels.head((200.0, 150.0), 0.5, False, True)
+    *notes, faded = notes_of(labels.target.astype(np.float16))
+    assert faded.hidden
     found = sorted((note.x, note.y, note.approach) for note in notes)
     np.testing.assert_allclose(found, sorted(drawn), atol=0.02)
     assert all(abs(note.radius - 16) < 0.05 for note in notes)
@@ -69,16 +71,25 @@ def test_lines_stand_where_a_wrong_size_puts_them():
     assert not counts[EDGE].any()  # No note here, so no size to learn.
 
 
-def test_clips_without_any_ring_give_no_examples():
-    labels = Labels(radius=16.0)
-    labels.head((100.0, 80.0), 0.5, False, True)  # HD.
+def test_with_hidden_the_stacked_notes_are_wanted_as_faded_ones():
+    notes = [Note(100, 80, a, 16, hidden=True) for a in (0.5, 0.7)]
+    wanted, weight = answer((101, 81), notes, assumed=17)
+    assert not wanted[RING].any()  # And saying otherwise is a mistake.
+    assert weight[RING].all()
+    for note in notes:  # There is no ring that a wrong size could move.
+        assert wanted[FADED, ring_bin(note)] > 0.9
+    far = round(bin_at(1 + 2.84 * 0.95))
+    assert weight[FADED, far] == 0  # Too faint to have a label.
+
+
+def test_clips_without_any_note_give_no_examples():
     pixels = np.zeros((2, HEIGHT, WIDTH, 9), np.uint8)
-    targets = [labels.target, Labels().target]
+    targets = [Labels().target] * 2
     parts = examples(pixels, targets, np.random.default_rng(0))
     assert [part.shape for part in parts] == [
         (0, ANGLES, RADII, 9),
-        (0, 2, RADII),
-        (0, 2, RADII),
+        (0, 3, RADII),
+        (0, 3, RADII),
     ]
 
 
@@ -88,8 +99,12 @@ def test_mistakes_count_what_is_missing_and_what_is_made_up():
     odds = np.full(RADII, -8.0)
     odds[ring_bin(notes[0])] = 4.0
     odds[5] = 4.0
-    assert mistakes(odds, wanted, weight) == (2, 1, 1)
-    assert mistakes(np.where(wanted > 0.7, 4, -8), wanted, weight) == (2, 0, 0)
+    assert mistakes(odds, wanted, weight, 2) == (2, 1, 1)
+    assert mistakes(np.where(wanted > 0.7, 4, -8), wanted, weight, 2) == (
+        2,
+        0,
+        0,
+    )
 
 
 def test_the_loss_prefers_the_right_ring():

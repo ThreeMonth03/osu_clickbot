@@ -1,9 +1,10 @@
-"""List every approach ring around a note, however many notes lie there.
+"""Tell the notes on one spot apart, and when each of them is due.
 
 The detector finds notes well, but where several lie on one spot it blends
-their rings into one wrong reading. Unrolled around the centre of a note, its
-own ring is a straight line, while the rings of notes beside it are waves. A
-second, small network lists the straight lines.
+them into one wrong reading. Unrolled around the centre of a note, its own
+approach ring is a straight line, while the rings of notes beside it are
+waves. A second, small network lists the straight lines. With HD there are no
+rings: there it lists the notes by how far each has faded in and out.
 """
 
 from __future__ import annotations
@@ -18,14 +19,18 @@ import numpy as np
 from osu_vision.frame import RING_GROWTH
 from osu_vision.perception.reading import Detection
 
-ANGLES, RADII = 64, 72
-# In note radii: just inside a note, and just outside a ring that appears.
-NEAREST, FARTHEST = 0.7, 4.3
-RING, EDGE = 0, 1  # Answers: approach rings, and the edge of the note itself.
+ANGLES, RADII = 64, 83
+# In note radii: well inside a note, and just outside a ring that appears.
+NEAREST, FARTHEST = 0.2, 4.3
+# The answers: approach rings, the edge of the note itself, and with HD the
+# rings that the notes would have.
+RING, EDGE, FADED = 0, 1, 2
 ENOUGH = 0.4  # The probability from which on a line counts.
 # Two readings are of one ring when both the places and the values are close.
 SAME_PLACE_PX, SAME_APPROACH = 4.0, 0.03
-SURE_DOUBT, UNSURE_DOUBT = 0.006, 0.036
+# Approaches at which notes with HD can be seen well enough to be labelled.
+FADED_SEEN = 0.4, 0.87
+RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
 # Measured edges until the size counts as known, and how far the detector may
 # disagree with it. The network learned to cope with 12 percent.
 FEWEST_SIZES, SIZE_LIMIT = 20, 0.1
@@ -35,7 +40,7 @@ _OUTWARDS = np.linspace(NEAREST, FARTHEST, RADII, dtype=np.float32)
 _ACROSS = np.cos(_TURN)[:, None] * _OUTWARDS
 _DOWN = np.sin(_TURN)[:, None] * _OUTWARDS
 
-# Unrolled pictures in; for each the odds of a RING and an EDGE per radius.
+# Unrolled pictures in; for each its answers, as odds per radius.
 RingReader = Callable[[np.ndarray], np.ndarray]
 
 
@@ -118,18 +123,16 @@ class RingEye:
     def look(
         self, heads: list[Detection], pixels: np.ndarray
     ) -> list[Detection]:
-        """A spot with more rings than heads gets the missing notes.
+        """A spot with more notes than heads gets the missing ones.
 
-        Heads whose ring cannot be seen, above all with HD, keep their first
-        reading.
+        Heads for which nothing is listed keep their first reading.
         """
-        asked = [head for head in heads if not head.hidden]
-        if not asked:
+        if not heads:
             return heads
-        typical = float(np.median([head.radius for head in asked]))
+        typical = float(np.median([head.radius for head in heads]))
         known = self._known(typical)
         assumed = known or typical
-        places = [(head.x, head.y) for head in asked]
+        places = [(head.x, head.y) for head in heads]
         answers = self._read(unroll(pixels, places, assumed))
         edges = [_edge(answer[EDGE]) for answer in answers]
         seen = [edge for edge in edges if edge]
@@ -137,26 +140,39 @@ class RingEye:
         size = float(np.median(seen)) if seen and not known else 1.0
         asked = [
             replace(head, radius=assumed * edge) if edge else head
-            for head, edge in zip(asked, edges, strict=True)
+            for head, edge in zip(heads, edges, strict=True)
         ]
-        rings = [
-            (chance, (ring / size - 1) / RING_GROWTH, head)
+        notes = [
+            (chance, approach, head)
             for head, answer in zip(asked, answers, strict=True)
-            for ring, chance in listed(answer[RING])
+            for approach, chance in _approaches(answer, head.hidden, size)
         ]
-        found = _notes_of(rings, asked)
+        found = _once_each(notes, asked)
         unread = [
             head
             for head in asked
             if not any(_together(head, other) for other in found)
         ]
-        return [head for head in heads if head.hidden] + unread + found
+        return unread + found
 
 
-def _notes_of(rings, asked: list[Detection]) -> list[Detection]:
-    """One note per ring, however often it was seen. Surest rings first."""
+def _approaches(answer, hidden: bool, size: float):
+    """What is listed at one place, as (approach, probability)."""
+    if not hidden:
+        for ring, chance in listed(answer[RING]):
+            yield (ring / size - 1) / RING_GROWTH, chance
+        return
+    for ring, chance in listed(answer[FADED]):
+        approach = (ring - 1) / RING_GROWTH
+        # The network was never told what to say about fainter notes.
+        if FADED_SEEN[0] - 0.05 < approach < FADED_SEEN[1] + 0.05:
+            yield approach, chance
+
+
+def _once_each(notes, asked: list[Detection]) -> list[Detection]:
+    """The (chance, approach, head) without repetitions, surest first."""
     found: list[Detection] = []
-    for chance, approach, head in sorted(rings, key=lambda ring: -ring[0]):
+    for chance, approach, head in sorted(notes, key=lambda note: -note[0]):
         known = any(
             abs(other.approach - approach) < SAME_APPROACH
             and _together(other, head)
@@ -166,10 +182,15 @@ def _notes_of(rings, asked: list[Detection]) -> list[Detection]:
             continue
         # The detector told sliders from circles: ask its closest reading.
         alike = min(
-            (other for other in asked if _together(other, head)),
+            (
+                other
+                for other in asked
+                if other.hidden == head.hidden and _together(other, head)
+            ),
             key=lambda other: abs(other.approach - approach),
         )
-        doubt = SURE_DOUBT + (UNSURE_DOUBT - SURE_DOUBT) * (1 - chance)
+        sure, unsure = FADED_DOUBTS if head.hidden else RING_DOUBTS
+        doubt = sure + (unsure - sure) * (1 - chance)
         found.append(
             replace(alike, x=head.x, y=head.y, approach=approach, doubt=doubt)
         )

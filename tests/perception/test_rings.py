@@ -6,7 +6,9 @@ from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.perception.reading import Detection
 from osu_vision.perception.rings import (
     ANGLES,
+    FADED,
     RADII,
+    RING,
     RingEye,
     bin_at,
     listed,
@@ -36,7 +38,7 @@ def ring_image(*rings, radius=RADIUS):
 
 def brightest(pictures):
     """A reader that calls every bright straight line what its colour says."""
-    line = pictures[..., :2].astype(np.float32).mean(1) / 255
+    line = pictures[..., :3].astype(np.float32).mean(1) / 255
     odds = np.where(line > 0.3, 6 * line, -6.0)
     return odds.transpose(0, 2, 1)
 
@@ -131,9 +133,24 @@ def test_each_ring_goes_to_the_kind_of_note_that_was_read_closest():
     assert [note.is_slider for note in found] == [True, False]
 
 
-def test_notes_without_a_visible_ring_keep_their_first_reading():
+def test_notes_for_which_nothing_is_listed_keep_their_first_reading():
     image = ring_image()
     heads = [head(140, 110, 0.4, hidden=True), head(60, 60, 0.3)]
     assert reread(heads, image) == heads
-    # With HD alone there is nothing to ask at all.
-    assert reread(heads[:1], image, read=None) == heads[:1]
+
+
+def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
+    """Rings do not count for notes that have none, and faded ones do."""
+
+    def read(pictures):
+        odds = np.full((len(pictures), 3, RADII), -6.0)
+        for approach in (0.5, 0.75, 0.95):  # The last one is too faint.
+            odds[:, FADED, round(bin_at(ring_radius(approach)))] = 5.0
+        odds[:, RING, round(bin_at(ring_radius(0.2)))] = 5.0
+        return odds
+
+    blend = head(140, 110, 0.62, hidden=True)
+    found = reread([blend], ring_image(), read)
+    readings = sorted(note.approach for note in found)
+    assert readings == pytest.approx([0.5, 0.75], abs=0.01)
+    assert all(note.hidden for note in found)
