@@ -70,6 +70,7 @@ class Motion:
         wanted = self._planned_velocity(
             goal, goal_velocity, horizon, elapsed_ms
         )
+        wanted = self._not_away(wanted, goal, goal_velocity)
         wanted = shorten(wanted, self._stoppable(goal, goal_velocity))
         change = shorten(
             wanted - self.velocity,
@@ -79,6 +80,25 @@ class Motion:
         self.velocity = shorten(previous + change, self.limits.speed_px_ms)
         self.acceleration = (self.velocity - previous) / elapsed_ms
         self.position += (previous + self.velocity) / 2 * elapsed_ms
+
+    def _not_away(
+        self, wanted: complex, goal: complex, goal_velocity: complex
+    ) -> complex:
+        """Let go of any plan to speed up away from the goal.
+
+        A plan goes on with the force of the moment. Braking hard on one note
+        would throw the cursor far back when the next one is not due for long,
+        and catching up from there would need to brake as hard again.
+        """
+        gap = self.position - goal
+        if not gap:
+            return wanted
+        away = gap / abs(gap)
+        speeds = [
+            (velocity * away.conjugate()).real
+            for velocity in (wanted, self.velocity, goal_velocity)
+        ]
+        return wanted - away * max(0.0, speeds[0] - max(0.0, *speeds[1:]))
 
     def _stoppable(self, goal: complex, goal_velocity: complex) -> float:
         """The fastest speed that still lets the cursor stop at the goal.
