@@ -3,6 +3,7 @@ import pytest
 
 from osu_vision.control.controller import Aim, Controller, Timing
 from osu_vision.control.motion import MotionLimits
+from osu_vision.frame import CENTRE_X, CENTRE_Y
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.reading import Detection
 from osu_vision.perception.tracker import Track
@@ -98,7 +99,9 @@ def test_slider_is_held_and_followed_until_the_ball_disappears():
 
 def test_spinner_rotates_around_the_centre_while_holding():
     history = run(Controller(), [], 700, spinning=True)
-    turning = np.array([(c.x - 128, c.y - 96) for c in history[200:]])
+    turning = np.array(
+        [(c.x - CENTRE_X, c.y - CENTRE_Y) for c in history[200:]]
+    )
     angles = np.unwrap(np.arctan2(turning[:, 1], turning[:, 0]))
     assert abs(angles[-1] - angles[0]) > 6 * np.pi
     radius = np.hypot(*turning.T)

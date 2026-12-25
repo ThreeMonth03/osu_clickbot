@@ -1,10 +1,17 @@
 import numpy as np
 import torch
 
+from osu_vision.datasets.autolabel import to_pixels
 from osu_vision.datasets.beatmap import CIRCLE, SLIDER, Chart, HitObject
+from osu_vision.datasets.labels import COLUMNS, ROWS
 from osu_vision.datasets.scene import Play, Timeline, label_moment
 from osu_vision.datasets.style import lab_style
-from osu_vision.frame import CHANNELS, HEAD
+from osu_vision.frame import (
+    CHANNELS,
+    HEAD,
+    HEIGHT,
+    WIDTH,
+)
 from osu_vision.perception.detector import (
     ObjectDetector,
     Shape,
@@ -37,9 +44,11 @@ def test_labels_decode_back_to_object_positions_and_progress():
     ]
     heads, balls, spinning = decoded(labels_of(objects, 1000))
     assert len(heads) == len(balls) == 1 and not spinning
-    assert np.allclose((heads[0].x, heads[0].y), (50.5, 104.5), atol=0.01)
+    assert np.allclose(
+        (heads[0].x, heads[0].y), to_pixels((101, 203)), atol=0.01
+    )
     assert np.isclose(heads[0].approach, 0.5)
-    assert np.allclose((balls[0].x, balls[0].y), (162.5, 153), atol=2)
+    assert np.allclose((balls[0].x, balls[0].y), to_pixels((325, 300)), atol=2)
 
 
 def test_every_note_of_a_stack_is_labelled_at_its_place():
@@ -80,8 +89,8 @@ def test_a_note_that_was_not_hit_stays_a_target_at_zero():
 
 
 def test_loss_ignores_masked_cells():
-    shape = (1, CHANNELS, 96, 128)
-    target, weight = torch.zeros(shape), torch.ones(1, 3, 96, 128)
+    shape = (1, CHANNELS, ROWS, COLUMNS)
+    target, weight = torch.zeros(shape), torch.ones(1, 3, ROWS, COLUMNS)
     output = torch.full(shape, -8.0)
     output[0, HEAD, 10, 10] = 5.0
     penalised = detector_loss(output, target, weight)
@@ -91,13 +100,13 @@ def test_loss_ignores_masked_cells():
 
 def test_network_output_matches_the_labels():
     for shape in (Shape(), Shape(history=False)):
-        frames = torch.zeros(1, 3 * len(shape.lags_ms), 192, 256)
+        frames = torch.zeros(1, 3 * len(shape.lags_ms), HEIGHT, WIDTH)
         output = ObjectDetector(shape)(frames)
-        assert output.shape == (1, CHANNELS, 96, 128)
+        assert output.shape == (1, CHANNELS, ROWS, COLUMNS)
 
 
 def test_a_screen_full_of_false_peaks_stays_bounded():
-    noise = np.random.default_rng(0).normal(0, 3, (CHANNELS, 96, 128))
+    noise = np.random.default_rng(0).normal(0, 3, (CHANNELS, ROWS, COLUMNS))
     heads, balls, _ = decode(noise.astype(np.float32))
     assert len(heads) == len(balls) == MOST_PEAKS
     assert min(head.score for head in heads) > 0.9

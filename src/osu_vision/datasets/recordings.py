@@ -14,9 +14,11 @@ import numpy as np
 
 from osu_vision.datasets.autolabel import (
     align,
+    ignore_margin,
     label_recording,
     load_recording,
     refine_with_approach,
+    was_small,
 )
 from osu_vision.datasets.beatmap import (
     CIRCLE,
@@ -160,7 +162,10 @@ def label(name: str) -> dict:
 def recording_labels(name: str, times) -> tuple[np.ndarray, np.ndarray]:
     """Dense targets and weights for these frames of an aligned recording."""
     hidden, offset = "HD" in mods_of(name), alignment_offset(name)
-    return label_recording(times, KNOWN[name](), offset, hidden)
+    target, weight = label_recording(times, KNOWN[name](), offset, hidden)
+    if was_small(CAPTURED / name):
+        ignore_margin(target, weight)
+    return target, weight
 
 
 def alignment_offset(name: str) -> float:

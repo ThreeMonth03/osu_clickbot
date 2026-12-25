@@ -96,9 +96,9 @@ def real_frames(shape: Shape) -> Arrays:
 def distract(pixels: np.ndarray, rng: np.random.Generator) -> None:
     """Keep the network from reading the answer off the Auto cursor.
 
-    Half of the clips lose it, and half get a second one, anywhere.
+    Three of four clips lose it, and half get another one, anywhere.
     """
-    for clip in pixels[::4], pixels[1::4]:
+    for clip in (pixels[first::4] for first in range(3)):
         for start in range(0, pixels.shape[3], 3):
             shown = clip[..., start : start + 3]
             shown[:] = hide_cursor(np.ascontiguousarray(shown))

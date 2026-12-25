@@ -40,7 +40,7 @@ class Network(Protocol):
 
 @dataclass(frozen=True)
 class Detection:
-    """Pixel position in the 256x192 crop; approach runs 1 -> 0 at hit time.
+    """Pixel position in the frame; approach runs 1 -> 0 at hit time.
 
     `doubt` is the error the network expects in its own approach reading.
     """
