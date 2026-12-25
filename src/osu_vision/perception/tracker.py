@@ -45,6 +45,7 @@ class Tracking:
     confirm: int = 3  # Readings before a note is believed.
     presence: float = 0.4  # Share of recent frames that must show it.
     fades_below: float = 0.65  # With HD, notes start to vanish at 0.6.
+    watched: float = 0.1  # So much of their approach must have been seen.
     # With FL, notes leave the light: remember those that were read this often.
     remember_after: int | None = None
     floor_ms: float = 1.5  # No single reading is better than this.
@@ -146,7 +147,9 @@ class HitTracker:
         known = len(track.samples) >= (limits.remember_after or np.inf)
         known = known and not self._lit(track, now_ms)
         near = track.samples[-1][1] < limits.fades_below
-        return known or (track.hidden_votes > 0 and near)
+        seen_ms = track.samples[-1][0] - track.samples[0][0]
+        long = seen_ms * (self.rate or 0) > limits.watched
+        return known or (track.hidden_votes > 0 and near and long)
 
     def _lit(self, track: Track, now_ms: float) -> bool:
         """With FL: the light is right here, so the note should be seen."""
