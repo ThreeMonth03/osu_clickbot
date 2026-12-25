@@ -12,6 +12,7 @@ from osu_vision.control.command import Schedule
 from osu_vision.control.controller import Controller, Timing
 from osu_vision.control.pilot import Pilot
 from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
+from osu_vision.play.remembered import Delay
 from osu_vision.play.script import write_schedule
 from osu_vision.transport.protocol import Shot
 
@@ -24,7 +25,20 @@ class Setup:
     """What the operator knows and the pixels do not tell."""
 
     flashlight: bool = False
-    lead_ms: float = 0.0  # Press this early to make up for a fixed delay.
+    # Press this early to make up for the delay, at first or for good.
+    lead_ms: float = 0.0
+    finds_lead: bool = False
+    shift_ms: float = 0.0  # What the operator wants on top of the delay.
+
+    @classmethod
+    def with_lead(
+        cls, given_ms: float | None, flashlight: bool, delay: Delay
+    ) -> Setup:
+        """A lead that somebody gives stays as it is; any other adapts."""
+        if given_ms is not None:
+            return cls(flashlight, given_ms)
+        lead_ms = delay.lead_ms + delay.shift_ms
+        return cls(flashlight, lead_ms, True, delay.shift_ms)
 
 
 class Pace:
@@ -57,10 +71,18 @@ class Brain:
         self.perception = Perception(
             eyes, tracking=FLASHLIGHT if setup.flashlight else None
         )
-        self.pilot = Pilot(
-            Controller(Timing(lead_ms=setup.lead_ms), sweeps=setup.flashlight)
+        timing = Timing(
+            lead_ms=setup.lead_ms,
+            finds_lead=setup.finds_lead,
+            shift_ms=setup.shift_ms,
         )
+        self.pilot = Pilot(Controller(timing, sweeps=setup.flashlight))
         self.pace = Pace()
+
+    @property
+    def lead_ms(self) -> float:
+        """How early it presses by now."""
+        return self.pilot.controller.lead_ms
 
     def think(self, shot: Shot) -> Schedule:
         started_ns = time.perf_counter_ns()
