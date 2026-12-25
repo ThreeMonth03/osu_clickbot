@@ -367,6 +367,21 @@ def test_a_note_that_was_found_late_is_still_pressed():
     assert pressed and pressed[0] <= 1040
 
 
+def test_the_edge_of_a_new_note_is_not_taken_for_its_ring():
+    tracker, pressed = HitTracker(), []
+    for now in np.arange(0, 700, 20.0):  # Others tell the approach rate.
+        heads = [Detection(200, 90, 0.9, max(0.0, 700 - now) / 450)]
+        for track in tracker.update(now, heads if now > 300 else []):
+            track.done_ms = now if track.due_ms <= now else None
+    for now in np.arange(1000, 1080, 20.0):
+        heads = [Detection(80, 80, 0.9, near) for near in (-0.03, 0.9)]
+        heads[1] = Detection(80, 80, 0.9, (1400 - now) / 450)
+        pressed += [
+            now for track in tracker.update(now, heads) if track.due_ms < 1100
+        ]
+    assert pressed == []
+
+
 def test_one_note_with_two_tracks_is_pressed_once():
     tracker, presses = HitTracker(), []
     for now in np.arange(400, 960, 20.0):

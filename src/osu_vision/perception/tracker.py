@@ -62,6 +62,7 @@ class Tracking:
     overdue_ms: float = 60.0  # An unseen note is given up this late.
     stale_ms: float = 120.0  # Until then it may still be found again.
     confirm: int = 3  # Readings before a note is believed.
+    still_closing: float = 0.035  # The approach of a ring that surely moves.
     presence: float = 0.4  # Share of recent frames that must show it.
     fades_below: float = 0.65  # With HD, notes start to vanish at 0.6.
     watched: float = 0.1  # So much of their approach must have been seen.
@@ -253,7 +254,9 @@ class HitTracker:
         # Once its circle has closed there is nothing more to read, but a note
         # that was found late still has to be hit.
         read = len(track.samples)
-        if read > 1 and track.hidden_votes <= 0:
+        # The edge of a note that just appears can look like a closed ring.
+        closing = track.samples[0][1] > self.tracking.still_closing
+        if read > 1 and closing and track.hidden_votes <= 0:
             read = max(read, sum(track.sightings))
         enough = read >= self.tracking.confirm
         steady = track.presence >= self.tracking.presence
