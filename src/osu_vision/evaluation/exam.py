@@ -71,12 +71,13 @@ class Rig:
     rings: Path | None = None
     seed: int = 0
     seconds: float = 20.0
-    fps: float = 120.0
-    jitter_ms: float = 1.5
-    screen_ms: float = 0.0  # What a captured frame shows is this old.
-    wait_ms: float = 0.0  # It waits up to this long for its turn.
-    think_ms: float = 18.0
-    think_jitter_ms: float = 1.0
+    # As measured in the first real plays, on an i7-13700K without its GPU.
+    fps: float = 45.0
+    jitter_ms: float = 4.0
+    screen_ms: float = 17.0  # What a captured frame shows is this old.
+    wait_ms: float = 22.0  # It waits up to this long for its turn.
+    think_ms: float = 17.0
+    think_jitter_ms: float = 2.0
     rhythm: str = "off"  # Or "notes", or "sound".
     sound_late_ms: float = 25.0  # Unknown to the policy.
     device: str = "cpu"
