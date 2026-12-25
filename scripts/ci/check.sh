@@ -71,7 +71,8 @@ lane_tests() { .venv/bin/python -m pytest -q; }
 if [[ "${1:-}" == format ]]; then
   tool ruff check --no-cache --fix-only "${code[@]}"
   tool ruff format --no-cache "${code[@]}"
-  exit
+  shift
+  (($#)) || exit 0  # Lanes named after it still run.
 fi
 
 lanes=("$@")
