@@ -88,7 +88,9 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 .venv/bin/python scripts/osu_lab.py train-rings --output artifacts/models/<名稱>.pt
 ```
 
-練習譜由程式產生，涵蓋跳躍、連打、技術、疊圖、滑條與混合。新的 Auto 錄影要先標記：
+真實譜面列在 `src/osu_vision/datasets/library.json`：1,375 張拿來訓練，包括 OWC 2020～2025 的圖池、tech 圖和經典滑條圖。考卷用的 42 張和 OWC 2026 圖池從不訓練，而且不和訓練譜面共用任何一首歌。
+
+練習譜由程式產生，涵蓋跳躍、連打、技術、疊圖、滑條、極端滑條與混合。新的 Auto 錄影要先標記：
 
 ```bash
 .venv/bin/python scripts/osu_lab.py label <錄影名稱>
@@ -99,7 +101,8 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 ```bash
 .venv/bin/python scripts/osu_lab.py evaluate exam --seed 7            # 模擬考：各類譜面與模組
 .venv/bin/python scripts/osu_lab.py evaluate exam --rhythm sound      # 加上聲音
-.venv/bin/python scripts/osu_lab.py evaluate exam --paper library     # 模擬考：30 張沒練過的真實譜面
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper library     # 模擬考：42 張沒練過的真實譜面
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper world-cup   # 模擬考：OWC 2026 的 125 張圖
 .venv/bin/python scripts/osu_lab.py evaluate recordings               # 真實錄影
 .venv/bin/python scripts/osu_lab.py evaluate exam --no-rings          # 不用讀圈器，拿來比較
 ```
