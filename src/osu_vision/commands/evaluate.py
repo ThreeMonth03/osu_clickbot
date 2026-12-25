@@ -14,12 +14,20 @@ import torch
 
 from osu_vision.evaluation.exam import CASES, Rig, library_cases, sit
 from osu_vision.evaluation.recordings import score_recordings
-from osu_vision.paths import DETECTOR
+from osu_vision.paths import DETECTOR, RINGS
+
+
+def _names(args) -> dict:
+    """The models without the folders of this computer."""
+    rings = args.rings.name if args.rings else None
+    return {"checkpoint": args.checkpoint.name, "rings": rings}
 
 
 def _recordings(args) -> dict:
     results = []
-    for result in score_recordings(args.checkpoint, args.device, args.workers):
+    for result in score_recordings(
+        args.checkpoint, args.rings, args.device, args.workers
+    ):
         results.append(result)
         hidden = " no cursor" if result["cursor_hidden"] else ""
         print(
@@ -30,7 +38,7 @@ def _recordings(args) -> dict:
             f"  error p50/p95 {result['timing_abs_p50_p95_ms']} ms",
             flush=True,
         )
-    return {"checkpoint": args.checkpoint.name, "results": results}
+    return {**_names(args), "results": results}
 
 
 def _health(result: dict) -> str:
@@ -42,6 +50,7 @@ def _health(result: dict) -> str:
 def _exam(args) -> dict:
     rig = Rig(
         args.checkpoint,
+        args.rings,
         seed=args.seed,
         seconds=args.seconds,
         device=args.device,
@@ -66,7 +75,7 @@ def _exam(args) -> dict:
     print(
         f"{'mean':32s} {100 * mean:5.1f}%  survived {survived}/{len(results)}"
     )
-    settings = {**asdict(rig), "checkpoint": args.checkpoint.name}
+    settings = {**asdict(rig), **_names(args)}
     settings["paper"] = args.paper
     return {"rig": settings, "mean_accuracy": mean, "results": results}
 
@@ -77,6 +86,14 @@ def main(arguments: list[str]) -> None:
     )
     parser.add_argument("source", choices=("recordings", "exam"))
     parser.add_argument("--checkpoint", type=Path, default=DETECTOR)
+    parser.add_argument("--rings", type=Path, default=RINGS)
+    parser.add_argument(
+        "--no-rings",
+        dest="rings",
+        action="store_const",
+        const=None,
+        help="Read approach rings with the detector alone",
+    )
     parser.add_argument(
         "--device",
         choices=("cuda", "cpu"),

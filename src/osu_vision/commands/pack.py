@@ -12,7 +12,7 @@ import sys
 import sysconfig
 from pathlib import Path
 
-from osu_vision.paths import DETECTOR, ROOT
+from osu_vision.paths import DETECTOR, RINGS, ROOT
 
 START = """@echo off
 chcp 65001 >nul
@@ -41,11 +41,17 @@ PACKAGES_WITHOUT = "__pycache__", "_virtualenv*", "opencv_videoio_ffmpeg*"
 
 
 def pack(
-    output: Path, network: Path, runtime: Path, packages: Path
+    output: Path, network: Path, rings: Path, runtime: Path, packages: Path
 ) -> list[Path]:
     """Fill a new folder; return what stands at its top."""
-    facts = network.with_suffix(".json")
-    for path in (network, facts):
+    # The bot looks for the names that this version of it expects.
+    names = {
+        network: DETECTOR.with_suffix(".onnx").name,
+        network.with_suffix(".json"): DETECTOR.with_suffix(".json").name,
+        rings: RINGS.with_suffix(".onnx").name,
+        rings.with_suffix(".json"): RINGS.with_suffix(".json").name,
+    }
+    for path in names:
         if not path.is_file():
             raise FileNotFoundError(f"Run the export command first: {path}")
     output.mkdir(parents=True)  # Never write into something that exists.
@@ -67,8 +73,8 @@ def pack(
     shutil.copy(ROOT / "scripts/osu_lab.py", app / "scripts")
     models = app / DETECTOR.parent.relative_to(ROOT)
     models.mkdir(parents=True)
-    for path in (network, facts):
-        shutil.copy(path, models / DETECTOR.with_suffix(path.suffix).name)
+    for path, name in names.items():
+        shutil.copy(path, models / name)
     guide = (ROOT / "docs/tool.md").read_text(encoding="utf-8")
     # Notepad opens a .txt with a double click, and wants to see a mark.
     (output / "使用說明.txt").write_text(guide, encoding="utf-8-sig")
@@ -84,6 +90,9 @@ def main(arguments: list[str]) -> None:
     parser.add_argument(
         "--network", type=Path, default=DETECTOR.with_suffix(".onnx")
     )
+    parser.add_argument(
+        "--rings", type=Path, default=RINGS.with_suffix(".onnx")
+    )
     parser.add_argument("--zip", action="store_true", help="Also make a .zip")
     args = parser.parse_args(arguments)
     if sys.platform != "win32":
@@ -91,9 +100,8 @@ def main(arguments: list[str]) -> None:
     if args.output.exists():
         parser.error("Output exists; name a new folder")
     packages = Path(sysconfig.get_path("purelib"))
-    for path in pack(
-        args.output, args.network, Path(sys.base_prefix), packages
-    ):
+    runtime = Path(sys.base_prefix)
+    for path in pack(args.output, args.network, args.rings, runtime, packages):
         print(path)
     if args.zip:
         folder = args.output.resolve()

@@ -55,6 +55,11 @@ class Detection:
     radius: float = 18.0
 
 
+def unbiased(reading: float, table: np.ndarray) -> float:
+    """An approach without the typical error, listed at BIAS_KNOTS."""
+    return reading - float(np.interp(reading, BIAS_KNOTS, table))
+
+
 def _peaks(
     logits: np.ndarray, threshold: float
 ) -> list[tuple[int, int, float]]:
@@ -81,8 +86,7 @@ def decode(
         reading = float(cell[APPROACH])
         if approach_bias is None:
             return reading
-        table = approach_bias[int(cell[HIDDEN] > 0)]
-        return reading - float(np.interp(reading, BIAS_KNOTS, table))
+        return unbiased(reading, approach_bias[int(cell[HIDDEN] > 0)])
 
     def build(channel):
         found = []

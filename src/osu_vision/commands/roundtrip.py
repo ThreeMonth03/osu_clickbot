@@ -16,7 +16,7 @@ import numpy as np
 from osu_vision.commands.options import DEFAULT_PORT, HIGHEST_FPS, add_port
 from osu_vision.commands.shadow import model_options
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.paths import DETECTOR, ROOT, in_project
+from osu_vision.paths import DETECTOR, RINGS, ROOT, in_project
 from osu_vision.stats import percentiles
 from osu_vision.transport.client import RemotePolicy, connect
 from osu_vision.transport.launcher import (
@@ -83,7 +83,7 @@ def receiver_command(args, host: str, output: Path) -> list[str]:
         *("--context", "generated_pixels_latency_benchmark"),
         *("--accept-timeout", "45"),
         *("--output", in_project(output / "receiver.json")),
-        *model_options(args.backend, in_project(DETECTOR)),
+        *model_options(args.backend, in_project(DETECTOR), in_project(RINGS)),
     ]
 
 

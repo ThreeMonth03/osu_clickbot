@@ -1,8 +1,5 @@
 """Train the detector on synthetic clips plus labelled Auto recordings.
 
-The run is a fixed sequence of chunks, each drawn from its own seed, so it can
-stop at any time and continue exactly where the last checkpoint left it.
-
 Held out: the seeds of the exam, every chart that `library.json` does not list
 for training, and of the recordings everything TRAINED_SHARE does not list.
 The final weight average is saved without checkpoint selection.
@@ -11,18 +8,14 @@ The final weight average is saved without checkpoint selection.
 from __future__ import annotations
 
 import json
-import signal
-import time
-from collections import deque
-from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 
 import cv2
 import numpy as np
 import torch
-from torch.optim import swa_utils
 
 from osu_vision.datasets.autolabel import hide_cursor, load_recording
 from osu_vision.datasets.clips import (
@@ -33,7 +26,7 @@ from osu_vision.datasets.clips import (
 from osu_vision.datasets.library import EXAM, TRAINING, draw, entries
 from osu_vision.datasets.recordings import TRAINED_SHARE, recording_labels
 from osu_vision.datasets.style import PREEMPT_RANGE_MS, RADIUS_RANGE
-from osu_vision.paths import CAPTURED, CHECKPOINTS
+from osu_vision.paths import CAPTURED
 from osu_vision.perception.detector import (
     ObjectDetector,
     Shape,
@@ -44,6 +37,17 @@ from osu_vision.perception.detector import (
 from osu_vision.perception.history import stack_history
 from osu_vision.training import checkpoint
 from osu_vision.training.calibration import calibrate
+from osu_vision.training.loop import (
+    Batch,
+    Learner,
+    Pace,
+    StopRequest,
+    batch_of,
+    checkpoint_path,
+    in_order,
+    resume,
+    run,
+)
 from osu_vision.workers import worker_pool
 
 CHARTS_PER_CHUNK = 16  # Reading all of them would take longer than drawing.
@@ -51,7 +55,6 @@ HELD_OUT_SEED, HELD_OUT_CHUNKS = 900_000, 4
 CALIBRATION_SEED, CALIBRATION_CHUNKS = 800_000, 16
 
 Arrays = tuple[np.ndarray, np.ndarray, np.ndarray]
-Batch = tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 
 
 @dataclass(frozen=True)
@@ -110,133 +113,39 @@ def distract(pixels: np.ndarray, rng: np.random.Generator) -> None:
             clip[:, :, start : start + 3] = frame
 
 
-class Trainer:
-    """The network and everything a checkpoint has to restore."""
+class Trainer(Learner):
+    """The learner of the detector."""
 
     def __init__(self, settings: Settings):
         torch.manual_seed(7)
-        self.settings, device = settings, settings.device
-        self.model = ObjectDetector(settings.shape).to(device)
+        self.shape, self.chosen = settings.shape, settings
+        model = ObjectDetector(settings.shape).to(settings.device)
         if settings.start_from:
-            known = load_detector(settings.start_from, device)
-            self.model.load_state_dict(known.state_dict())
-        self.average = swa_utils.AveragedModel(
-            self.model,
-            multi_avg_fn=swa_utils.get_ema_multi_avg_fn(0.998),
-            use_buffers=True,
-        )
-        self.optimizer = torch.optim.AdamW(
-            self.model.parameters(),
-            lr=settings.learning_rate,
-            weight_decay=1e-3,
-        )
-        self.schedule = torch.optim.lr_scheduler.OneCycleLR(
-            self.optimizer,
+            known = load_detector(settings.start_from, settings.device)
+            model.load_state_dict(known.state_dict())
+        super().__init__(
+            model,
+            detector_loss,
+            settings.chunks * (settings.chunk // settings.batch),
             settings.learning_rate,
-            total_steps=settings.chunks * (settings.chunk // settings.batch),
-            pct_start=0.1,
+            _comparable(settings),
         )
-        self.scaler = torch.amp.GradScaler(
-            init_scale=2.0**11, enabled=device == "cuda"
-        )
-        self.done = 0  # Chunks learned so far.
-        self.elapsed_s = 0.0
-        self.history: list[dict] = []
-
-    def _parts(self) -> dict:
-        return {
-            "model": self.model,
-            "average": self.average,
-            "optimizer": self.optimizer,
-            "schedule": self.schedule,
-            "scaler": self.scaler,
-        }
-
-    def state(self) -> dict:
-        return {
-            **{
-                name: part.state_dict() for name, part in self._parts().items()
-            },
-            "done": self.done,
-            "elapsed_s": self.elapsed_s,
-            "history": self.history,
-            "settings": _comparable(self.settings),
-        }
-
-    def restore(self, state: dict) -> None:
-        if state["settings"] != _comparable(self.settings):
-            raise ValueError(
-                "The checkpoint was made with other settings: "
-                f"{state['settings']}"
-            )
-        for name, part in self._parts().items():
-            part.load_state_dict(state[name])
-        self.done, self.history = state["done"], state["history"]
-        self.elapsed_s = state["elapsed_s"]
-
-    def learn_chunk(self, batches: list[Batch]) -> float:
-        """One pass over a prepared chunk."""
-        self.model.train()
-        noise = torch.Generator(self.settings.device).manual_seed(self.done)
-        losses = [self._step(*self._inputs(b), noise) for b in batches]
-        self.done += 1
-        return float(np.mean(losses))
-
-    def _inputs(self, batch: Batch) -> Batch:
-        image, target, weight = (
-            part.to(self.settings.device, non_blocking=True) for part in batch
-        )
-        pixels = image.permute(0, 3, 1, 2).float() / 255
-        return pixels, target.float(), weight.float()
-
-    def _step(self, x, target, weight, noise) -> float:
-        # One colour gain per clip: its frames share the same screen.
-        gain = torch.empty(len(x), 3, 1, 1, device=x.device)
-        gain = gain.uniform_(0.75, 1.2, generator=noise)
-        gain = gain.repeat(1, x.shape[1] // 3, 1, 1)
-        grain = torch.empty_like(x).normal_(0, 0.012, generator=noise)
-        x = (x * gain + grain).clamp(0, 1)
-        with torch.autocast(
-            x.device.type, torch.float16, enabled=self.scaler.is_enabled()
-        ):
-            output = self.model(x)
-        loss = detector_loss(output.float(), target, weight)
-        self.optimizer.zero_grad(set_to_none=True)
-        self.scaler.scale(loss).backward()
-        self.scaler.unscale_(self.optimizer)
-        torch.nn.utils.clip_grad_norm_(self.model.parameters(), 5.0)
-        self.scaler.step(self.optimizer)
-        self.scaler.update()
-        self.schedule.step()
-        self.average.update_parameters(self.model)
-        return loss.item()
 
     def trained(self) -> ObjectDetector:
         """The averaged weights, which are steadier than the newest ones."""
-        network = ObjectDetector(self.settings.shape)
+        network = ObjectDetector(self.shape)
         network.load_state_dict(self.average.module.state_dict())
         return network
 
-    def held_out_loss(self, arrays: Arrays) -> float:
-        self.average.eval()
-        channels = 3 * len(self.settings.shape.lags_ms)
-        losses = []
-        with torch.inference_mode():
-            for start in range(0, len(arrays[0]), 64):
-                part = slice(start, start + 64)
-                pixels = arrays[0][part][..., :channels]
-                x, target, weight = self._inputs(
-                    _batch(pixels, arrays[1][part], arrays[2][part])
-                )
-                losses.append(detector_loss(self.average(x), target, weight))
-        return float(torch.stack(losses).mean())
-
-
-def _batch(*arrays: np.ndarray) -> Batch:
-    image, target, weight = map(torch.from_numpy, arrays)
-    if not torch.cuda.is_available():
-        return image, target, weight
-    return image.pin_memory(), target.pin_memory(), weight.pin_memory()
+    def examine(self, arrays: Arrays) -> dict:
+        """The loss on clips that training never sees."""
+        pixels, *truth = arrays
+        channels = 3 * len(self.shape.lags_ms)
+        losses = [
+            detector_loss(*answer)
+            for answer in self.answers((pixels[..., :channels], *truth))
+        ]
+        return {"held_out": round(float(torch.stack(losses).mean()), 4)}
 
 
 def mix(number: int, fresh: Arrays, real: Arrays, settings) -> list[Batch]:
@@ -250,7 +159,7 @@ def mix(number: int, fresh: Arrays, real: Arrays, settings) -> list[Batch]:
         recorded = real[0][old]
         distract(recorded, rng)
         batches.append(
-            _batch(
+            batch_of(
                 np.concatenate([fresh[0][index][..., :channels], recorded]),
                 np.concatenate([fresh[1][index], real[1][old]]),
                 np.concatenate([fresh[2][index], real[2][old]]),
@@ -259,13 +168,11 @@ def mix(number: int, fresh: Arrays, real: Arrays, settings) -> list[Batch]:
     return batches
 
 
-def _ahead(items: Iterator[list[Batch]]) -> Iterator[list[Batch]]:
-    """Prepare the next item in a thread while the current one is used."""
-    with ThreadPoolExecutor(1) as thread:
-        job = thread.submit(next, items, None)
-        while (item := job.result()) is not None:
-            job = thread.submit(next, items, None)
-            yield item
+def batches_of(
+    trainer: Trainer, chunks: Iterator[Arrays], real: Arrays
+) -> Iterator[list[Batch]]:
+    for number, fresh in enumerate(chunks, trainer.done):
+        yield mix(number, fresh, real, trainer.chosen)
 
 
 def _comparable(settings: Settings) -> dict:
@@ -276,82 +183,11 @@ def _comparable(settings: Settings) -> dict:
     return values
 
 
-def chunk_stream(pool, settings: Settings, first: int) -> Iterator[Arrays]:
-    """Fresh chunks in order, a few prepared ahead of time."""
-    waiting: deque = deque()
-    for number in range(first, settings.chunks):
-        job = (TRAINING, settings.chunk, 1000 + number)
-        waiting.append(pool.submit(render_chunk, job))
-        if len(waiting) > settings.workers + 2:
-            yield waiting.popleft().result()
-    while waiting:
-        yield waiting.popleft().result()
-
-
-class _StopRequest:
-    """Turn Ctrl+C or a shutdown signal into a clean save and exit."""
-
-    def __init__(self):
-        self.asked = False
-        for number in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(number, self._ask)
-
-    def _ask(self, *_):
-        self.asked = True
-
-
-def run(
-    trainer: Trainer,
-    chunks: Iterator[Arrays],
-    real: Arrays,
-    held: Arrays,
-    save: Callable[[], None],
-    stopped: Callable[[], bool] = lambda: False,
-) -> bool:
-    """Learn until the end, or return False when asked to stop early."""
-    settings = trainer.settings
-    before = trainer.elapsed_s
-    started = saved = time.perf_counter()
-    losses = []
-    prepared = (
-        mix(number, fresh, real, settings)
-        for number, fresh in enumerate(chunks, trainer.done)
-    )
-    for batches in _ahead(prepared):
-        losses.append(trainer.learn_chunk(batches))
-        now = time.perf_counter()
-        trainer.elapsed_s = before + now - started
-        last = trainer.done == settings.chunks
-        if trainer.done % settings.report_every == 0 or last:
-            entry = {
-                "chunk": trainer.done,
-                "loss": round(float(np.mean(losses)), 4),
-                "held_out": round(trainer.held_out_loss(held), 4),
-            }
-            trainer.history.append(entry)
-            print(json.dumps(entry), f"{trainer.elapsed_s:.0f}s", flush=True)
-            losses = []
-        if stopped():
-            save()
-            return False
-        if now - saved > settings.save_every_s:
-            save()
-            saved = time.perf_counter()
-    return True
-
-
-def checkpoint_path(output: Path) -> Path:
-    return CHECKPOINTS / f"{output.stem}.ckpt"
-
-
 def train(output: Path, settings: Settings) -> bool:
     """Train, or continue the interrupted run of the same name."""
-    path, stop = checkpoint_path(output), _StopRequest()
+    path, stop = checkpoint_path(output), StopRequest()
     trainer = Trainer(settings)
-    state = checkpoint.load(path)
-    if state is not None:
-        trainer.restore(state)
-        print(f"Continuing at chunk {trainer.done}/{settings.chunks}")
+    resume(trainer, path, settings.chunks)
     with worker_pool(settings.workers) as pool:
         held = pool.map(
             render_chunk,
@@ -360,13 +196,19 @@ def train(output: Path, settings: Settings) -> bool:
                 for i in range(HELD_OUT_CHUNKS)
             ],
         )
-        chunks = chunk_stream(pool, settings, trainer.done)
+        jobs = (
+            (TRAINING, settings.chunk, 1000 + number)
+            for number in range(trainer.done, settings.chunks)
+        )
+        chunks = in_order(pool, render_chunk, jobs, settings.workers + 2)
         pixels, target, weight = map(np.concatenate, zip(*held, strict=True))
         finished = run(
             trainer,
-            chunks,
-            real_frames(settings.shape),
-            (pixels, target, weight),
+            batches_of(trainer, chunks, real_frames(settings.shape)),
+            partial(trainer.examine, (pixels, target, weight)),
+            Pace(
+                settings.chunks, settings.save_every_s, settings.report_every
+            ),
             lambda: checkpoint.save(path, trainer.state()),
             lambda: stop.asked,
         )
@@ -379,7 +221,7 @@ def train(output: Path, settings: Settings) -> bool:
         arrays = tuple(map(np.concatenate, zip(*fresh, strict=True)))
         calibrate(network, arrays, settings.device)
     save_detector(output, network)
-    write_report(output, trainer)
+    write_report(output, "detector", trainer)
     checkpoint.remove(path)
     return True
 
@@ -392,10 +234,11 @@ def calibration_jobs(clips: int) -> list[tuple[str, int, int]]:
     ]
 
 
-def write_report(output: Path, trainer: Trainer) -> None:
+def write_report(output: Path, network: str, trainer: Learner) -> None:
+    """Say next to a finished network how it came about."""
     report = {
-        "kind": "synthetic_clips_plus_auto_recording_detector",
-        "settings": _comparable(trainer.settings),
+        "kind": f"synthetic_clips_plus_auto_recording_{network}",
+        "settings": trainer.settings,
         "seconds_per_chart": SECONDS_PER_CHART,
         "preempt_range_ms": PREEMPT_RANGE_MS,
         "radius_range_osu_px": RADIUS_RANGE,

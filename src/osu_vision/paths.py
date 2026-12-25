@@ -15,6 +15,7 @@ RUNS = ROOT / "artifacts/runs"
 CHECKPOINTS = ROOT / "artifacts/checkpoints"
 
 DETECTOR = MODELS / "detector_v6.pt"
+RINGS = MODELS / "rings_v2.pt"
 
 
 def in_project(path: Path) -> str:

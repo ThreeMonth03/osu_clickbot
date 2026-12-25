@@ -17,11 +17,12 @@ from osu_vision.datasets import drawing, effects
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.labels import Labels
 from osu_vision.datasets.style import OSU_CENTRE, Style
+from osu_vision.frame import RING_GROWTH
 
 VISIBLE_ALPHA = 0.35
 # Measured on lab recordings at AR4/CS3 and AR10/CS4: the hit circle outline
 # sits at 0.858 radius, approach circles at 1 + 2.84 * remaining / preempt.
-OUTLINE_RATIO, APPROACH_GROWTH = 0.858, 2.84
+OUTLINE_RATIO = 0.858
 AFTER_MS = effects.LIGHT_MS / 0.75  # With HT things stay longer.
 THINNEST_PX = 0.8
 
@@ -281,7 +282,7 @@ class Painter:
                 continue
             if self._hides(shown):
                 continue
-            size = style.radius * (1 + APPROACH_GROWTH * remaining / preempt)
+            size = style.radius * (1 + RING_GROWTH * remaining / preempt)
             fade = (preempt - remaining) / min(2 * style.fade_in, preempt)
             centre = style.to_pixels((obj.x, obj.y))
             alpha = 0.9 * float(np.clip(fade, 0, 1))

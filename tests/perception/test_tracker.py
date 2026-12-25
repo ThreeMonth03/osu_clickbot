@@ -179,6 +179,22 @@ def test_the_flash_of_a_hidden_hit_is_not_pressed_again():
     assert presses == pytest.approx([900], abs=12)
 
 
+def test_what_only_flashed_up_is_no_hidden_note():
+    """Real notes with HD can be watched for much longer than that."""
+    tracker = HitTracker()
+    for now in np.arange(0, 700, 8.0):
+        heads = [Detection(150, 90, 0.9, (900 - now) / 600, hidden=True)]
+        if 300 <= now < 340:
+            heads.append(Detection(60, 60, 0.9, 0.6, hidden=True))
+        ready = tracker.update(now, heads if (900 - now) / 600 > 0.4 else [])
+    assert [round(track.x) for track in ready] == [150]
+
+
+def test_a_hidden_note_that_was_read_as_two_is_pressed_once():
+    """One press too many shifts every later press of a stream."""
+    assert len(fading([(900, 80, 80), (936, 84, 80)], 600)) == 1
+
+
 def test_every_note_of_a_very_tight_stream_is_pressed():
     """The next note, 2 pixels on, once passed for the one just pressed."""
     notes = [(900 + 66 * i, 60 + 1.4 * i, 60 + 1.4 * i) for i in range(6)]

@@ -73,6 +73,56 @@ def test_target_beyond_the_limits_is_given_up_instead_of_clicked():
     assert_smooth(history)
 
 
+class StrictGame:
+    """A press hits the earliest note that still stands under the cursor."""
+
+    def __init__(self, notes):
+        self.standing, self.errors = list(notes), {}
+
+    def stands(self, note):
+        return any(note is other for other in self.standing)
+
+    def press(self, press):
+        for note in self.standing:
+            if np.hypot(note.x - press.x, note.y - press.y) < 18:
+                self.errors[note.hit_ms] = press.at_ms - note.hit_ms
+                self.standing = [n for n in self.standing if n is not note]
+                return
+
+
+def play_stream(notes, seen, until=1600):
+    """Show only the `seen` notes, and report again what was not hit."""
+    controller, game = Controller(), StrictGame(notes)
+    for now in range(until):
+        for note in filter(game.stands, seen):
+            # It takes a while to be sure, and for frames to arrive.
+            if note.done and now - note.done_ms > 40 + 22:
+                note.done_ms, note.attempts = None, note.attempts + 1
+        if now % 8 == 0:
+            controller.observe(now, Sight(seen, [], False))
+        before = len(controller.presses)
+        controller.command(now)
+        for press in controller.presses[before:]:
+            game.press(press)
+    return game.errors, controller
+
+
+def test_a_missed_note_does_not_shift_the_rest_of_a_tight_stream():
+    notes = [track(40 + 16 * i, 60, 300 + 67 * i) for i in range(12)]
+    errors, controller = play_stream(notes, seen=notes[1:])
+    late = [abs(errors.get(note.hit_ms, 99)) > 20 for note in notes]
+    assert sum(late) <= 4
+    assert not any(late[4:])
+    assert len(controller.presses) == 12  # One more than it knew about.
+
+
+def test_nothing_is_pressed_twice_when_every_note_is_hit():
+    notes = [track(40 + 16 * i, 60, 300 + 67 * i) for i in range(12)]
+    errors, controller = play_stream(notes, seen=notes)
+    assert max(map(abs, errors.values())) <= 1
+    assert len(controller.presses) == 12
+
+
 def test_lead_compensates_constant_latency():
     controller = Controller(Timing(lead_ms=12))
     run(controller, [track(50, 50, 300)], 400)

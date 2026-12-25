@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import deque
 from copy import copy
 from dataclasses import dataclass
+from itertools import pairwise
 from math import cos, inf, pi, sin
 
 import numpy as np
@@ -43,6 +44,8 @@ class Timing:
     settle_ms: float = 12.0  # Rest on isolated targets before the press.
     travel_ms: float = 220.0  # Start slower moves this long before arrival.
     late_ms: float = 30.0  # Still press this late, then give the target up.
+    again_gap_ms: float = 22.0  # Between an extra press and its neighbours.
+    again_ms: float = 160.0  # A note left standing is worth this long.
     ball_wait_ms: float = 60.0  # From the press to the first sight of a ball.
     ball_gone_ms: float = 25.0  # Frames without it for this long: move on.
     ball_return_ms: float = 150.0  # But take it up again until then.
@@ -109,6 +112,8 @@ class Controller:
         self._last_ms: float | None = None
         self._radius = 18.0
         self._queue: list[Track] = []
+        self._standing: Track | None = None  # Pressed, but still on screen.
+        self._pressed: deque[Track] = deque(maxlen=8)
         self._press_until = -inf
         self._key = 1
         self._ball: _Ball | None = None  # Set while a slider may be held.
@@ -116,7 +121,14 @@ class Controller:
 
     def observe(self, now_ms: float, sight: Sight) -> None:
         """Take in what one frame captured at `now_ms` showed."""
-        self._queue = [t for t in sight.tracks if not t.done]
+        self._queue, again = [], []
+        for track in sight.tracks:
+            if not track.done:
+                left = track.attempts > 1 and track.due_ms < now_ms
+                (again if left else self._queue).append(track)
+        self._standing = again[-1] if again else None
+        for track in again[:-1]:
+            self._finish(track, now_ms)
         self._radius = sight.radius
         if sight.spinning:
             self._spinning_until = now_ms + 60
@@ -135,6 +147,7 @@ class Controller:
         elapsed = 0.0 if self._last_ms is None else now_ms - self._last_ms
         self._last_ms = now_ms
         self._press_due_target(now_ms)
+        self._press_again(now_ms)
         due = self._due(0, now_ms)
         ball = self._held_ball(now_ms, due)
         if ball:
@@ -158,6 +171,8 @@ class Controller:
         twin.motion = copy(self.motion)
         twin.presses, twin.given_up = self.presses[-1:], []
         twin._queue = [copy(track) for track in self._queue]
+        twin._standing = copy(self._standing)
+        twin._pressed = deque(map(copy, self._pressed), self._pressed.maxlen)
         twin._ball = copy(self._ball)  # Only observe() changes its insides.
         return twin
 
@@ -177,12 +192,44 @@ class Controller:
         if due > 0:
             return
         track = self._queue[0]
-        offset = self.motion.position - complex(track.x, track.y)
-        if abs(offset) <= self.aim.reach * self._radius:
+        if self._within_reach(complex(track.x, track.y)):
             self._press(now_ms, track)
         elif due < -self.timing.late_ms:
             self._finish(track, now_ms)
             self.given_up.append(track)
+
+    def _press_again(self, now_ms: float) -> None:
+        """Hit the note that a missed one left standing in a stream.
+
+        A press goes to the earliest note under the cursor. Once a note is
+        missed, each press of a tight stream hits the note before the one it
+        is meant for, up to the end. One more press puts that right.
+        """
+        track, timing = self._standing, self.timing
+        if track is None:
+            return
+        since = [t for t in self._pressed if t.due_ms > track.due_ms]
+        spots = [complex(t.x, t.y) for t in (track, *since)]
+        linked = all(
+            abs(b - a) < self._radius for a, b in pairwise(spots)
+        ) and self._within_reach(spots[-1])
+        late = now_ms - (track.due_ms - timing.lead_ms)
+        if not linked or late > timing.again_ms:
+            self._standing = None
+            self._finish(track, now_ms)
+            self.given_up.append(track)
+            return
+        before = now_ms - self.presses[-1].at_ms if self.presses else inf
+        if min(before, self._due(0, now_ms)) < timing.again_gap_ms:
+            return
+        self._standing = None
+        self._press(now_ms, track)
+        for other in since:  # They were not hit before, but one is now.
+            other.done_ms = now_ms
+
+    def _within_reach(self, spot: complex) -> bool:
+        gap = abs(self.motion.position - spot)
+        return gap <= self.aim.reach * self._radius
 
     def _finish(self, track, now_ms):
         track.done_ms = now_ms
@@ -190,6 +237,8 @@ class Controller:
 
     def _press(self, now_ms, track):
         self._finish(track, now_ms)
+        if all(track is not other for other in self._pressed):
+            self._pressed.append(track)
         self._key ^= 1
         timing = self.timing
         tap = timing.slider_tap_ms if track.is_slider else timing.tap_ms

@@ -13,8 +13,10 @@ from osu_vision.modes import OBSERVED
 BACKENDS = ("wsl-detector", "wsl-echo")
 
 
-def model_options(backend: str, detector: str) -> list[str]:
-    return ["--detector", detector] if backend.endswith("detector") else []
+def model_options(backend: str, detector: str, rings: str) -> list[str]:
+    if not backend.endswith("detector"):
+        return []
+    return ["--detector", detector, "--rings", rings]
 
 
 def main(arguments: list[str]) -> None:
@@ -29,5 +31,5 @@ def main(arguments: list[str]) -> None:
     )
     live.add_options(parser, transport="localhost", fps=120)
     args = live.parse(parser, arguments)
-    thinking = model_options(args.backend, args.detector)
+    thinking = model_options(args.backend, args.detector, args.rings)
     live.run(args, OBSERVED, thinking, [] if args.no_sound else ["--sound"])

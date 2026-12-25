@@ -20,8 +20,9 @@ from osu_vision.capture.session import Measurements
 from osu_vision.capture.target import find_target
 from osu_vision.commands.options import LONGEST_RUN_S
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.paths import DETECTOR
-from osu_vision.perception.onnx_network import OnnxNetwork
+from osu_vision.paths import DETECTOR, RINGS
+from osu_vision.perception.onnx_network import onnx_eyes
+from osu_vision.perception.perception import Eyes
 from osu_vision.play.brain import Brain, Setup
 from osu_vision.play.keys import ESCAPE, F7, F8, is_down
 from osu_vision.play.live import on_stage
@@ -45,12 +46,20 @@ def wait_for(*keys: int) -> int:
     return pressed[0]
 
 
-def check(network: OnnxNetwork, setup: Setup) -> str:
-    """Think about an empty picture for a while; nothing is pressed."""
-    brain, frame = (
-        Brain(network, setup),
-        np.zeros((HEIGHT, WIDTH, 3), np.uint8),
-    )
+def crowded_picture() -> np.ndarray:
+    """Notes with their rings. An empty picture would be quicker to read."""
+    frame = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+    for number in range(8):
+        centre = 48 + 64 * (number % 4), 72 + 80 * (number // 4)
+        cv2.circle(frame, centre, 18, (90, 60, 40), -1)
+        cv2.circle(frame, centre, 18, (255, 255, 255), 2)
+        cv2.circle(frame, centre, 24 + number, (255, 255, 255), 1)
+    return frame
+
+
+def check(eyes: Eyes, setup: Setup) -> str:
+    """Think about one picture for a while; nothing is pressed."""
+    brain, frame = Brain(eyes, setup), crowded_picture()
     took_ms = []
     for number in range(120):
         started = time.perf_counter_ns()
@@ -65,10 +74,10 @@ def check(network: OnnxNetwork, setup: Setup) -> str:
     return f"每張畫面想 {usual:.0f} 毫秒，慢的時候 {slow:.0f} 毫秒。{game}。"
 
 
-def play_once(network: OnnxNetwork, setup: Setup, args) -> Measurements:
+def play_once(eyes: Eyes, setup: Setup, args) -> Measurements:
     target = find_target()
     target.wait_for_foreground(0)
-    brain = Brain(network, setup)
+    brain = Brain(eyes, setup)
     with (
         on_stage(target, brain, stop_keys=(ESCAPE, F7)) as session,
         filming(target, args.fps) as reader,
@@ -95,6 +104,9 @@ def main(arguments: list[str]) -> None:
     parser.add_argument(
         "--network", type=Path, default=DETECTOR.with_suffix(".onnx")
     )
+    parser.add_argument(
+        "--rings", type=Path, default=RINGS.with_suffix(".onnx")
+    )
     parser.add_argument("--flashlight", action="store_true")
     parser.add_argument("--lead-ms", type=float, default=0.0)
     parser.add_argument("--fps", type=int, default=240)
@@ -106,9 +118,9 @@ def main(arguments: list[str]) -> None:
     )
     args = parser.parse_args(arguments)
     cv2.setNumThreads(1)
-    network = OnnxNetwork(args.network)
+    eyes = onnx_eyes(args.network, args.rings)
     setup = Setup(args.flashlight, args.lead_ms)
-    print(check(network, setup))
+    print(check(eyes, setup))
     if args.check:
         return
     print("準備好了。在遊戲裡開始譜面後按 F7，再按 F7 或 Esc 停止。")
@@ -120,7 +132,7 @@ def main(arguments: list[str]) -> None:
             continue
         try:
             print("開始打。", flush=True)
-            print(describe(play_once(network, setup, args)), flush=True)
+            print(describe(play_once(eyes, setup, args)), flush=True)
         except (RuntimeError, ValueError) as error:
             print(f"沒有開始：{error}", flush=True)
         while is_down(F7):  # It may have been the key that stopped.

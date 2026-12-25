@@ -10,6 +10,7 @@ from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.perception.history import FrameHistory
 from osu_vision.perception.reading import Detection, Network, decode
 from osu_vision.perception.rhythm import Rhythm
+from osu_vision.perception.rings import RingEye, RingReader
 from osu_vision.perception.tracker import HitTracker, Track, Tracking
 
 # For the FL mod, which only the operator can announce.
@@ -29,6 +30,14 @@ class Sight:
     radius: float = 18.0  # Of the notes, in frame pixels.
 
 
+@dataclass(frozen=True)
+class Eyes:
+    """The trained networks: one finds notes, one reads crowded rings."""
+
+    network: Network
+    rings: RingReader | None = None
+
+
 class Perception:
     """Pixels and capture timestamps in, targets with hit times out.
 
@@ -37,11 +46,12 @@ class Perception:
 
     def __init__(
         self,
-        network: Network,
+        eyes: Eyes,
         rhythm: Rhythm | None = None,
         tracking: Tracking | None = None,
     ):
-        self._network, self._tracking = network, tracking
+        self._network, self._rings = eyes.network, eyes.rings
+        self._tracking = tracking
         self._rhythm_like = rhythm or Rhythm()
         self._last_ms: float | None = None
         self._forget()
@@ -51,6 +61,7 @@ class Perception:
 
     def _forget(self):
         self.tracker = HitTracker(self._tracking)
+        self._ring_eye = RingEye(self._rings) if self._rings else None
         self.rhythm = self._rhythm_like.fresh()
         self._judged: set[int] = set()
         self._refreshed_ms = -np.inf
@@ -65,10 +76,12 @@ class Perception:
         if self._last_ms is not None and not 0 < now_ms - self._last_ms < 1000:
             self._forget()
         self._last_ms = now_ms
-        output = self._network(self._history.add(now_ms, frame))
+        pixels = self._history.add(now_ms, frame)
         heads, balls, spinning = decode(
-            output, approach_bias=self._network.approach_bias
+            self._network(pixels), approach_bias=self._network.approach_bias
         )
+        if self._ring_eye:
+            heads = self._ring_eye.look(heads, pixels)
         tracks = self.tracker.update(now_ms, heads)
         self._use_rhythm(now_ms)
         tracks.sort(key=lambda t: t.due_ms)

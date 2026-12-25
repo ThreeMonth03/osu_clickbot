@@ -15,12 +15,18 @@ import numpy as np
 from osu_vision.datasets.beatmap import SPINNER, Chart
 from osu_vision.datasets.labels import STRIDE
 from osu_vision.datasets.scene import (
-    APPROACH_GROWTH,
     Timeline,
     label_moment,
 )
 from osu_vision.datasets.style import OSU_CENTRE, lab_style
-from osu_vision.frame import CENTRE_X, CENTRE_Y, HEIGHT, OSU_PX_PER_PX, WIDTH
+from osu_vision.frame import (
+    CENTRE_X,
+    CENTRE_Y,
+    HEIGHT,
+    OSU_PX_PER_PX,
+    RING_GROWTH,
+    WIDTH,
+)
 
 # Recordings made before December 25 show the playfield without a margin, and
 # their place in the present frame.
@@ -126,7 +132,7 @@ def refine_with_approach(
     angles = np.linspace(0, 2 * np.pi, 180, endpoint=False)
     unit = np.stack([np.cos(angles), np.sin(angles)]).astype(np.float32)
     radius = chart.radius / 2
-    slope = APPROACH_GROWTH * radius / chart.preempt_ms
+    slope = RING_GROWTH * radius / chart.preempt_ms
     remaining, measured = [], []
     objects = [o for o in chart.objects if o.kind != SPINNER]
     starts = np.array([o.start_ms for o in objects])
