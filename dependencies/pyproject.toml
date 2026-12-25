@@ -1,0 +1,73 @@
+# Every package, in one place. Nothing else in this repository names a version.
+# `uv lock --project dependencies` renews the lock after a change here.
+[project]
+name = "osu-vision-dependencies"
+version = "0.0.0"
+requires-python = "==3.12.*"
+
+[dependency-groups]
+# Training, and thinking on the graphics card under Linux. Installed in .venv.
+linux = [
+    "numpy==2.5.2",
+    "opencv-python-headless==5.0.0.93",
+    "pytest==9.1.1",
+    "torch==2.14.0",
+]
+# The same for the checks in a container, which has no graphics card.
+container = [
+    "numpy==2.5.2",
+    "opencv-python-headless==5.0.0.93",
+    "pytest==9.1.1",
+    "torch==2.14.0",
+]
+# Seeing and playing under Windows, and what `pack` puts into the tool.
+windows = [
+    "comtypes==1.4.16",
+    # The geometry adapter was tested against this very release.
+    "dxcam[winrt]==0.3.0; sys_platform == 'win32'",
+    "numpy==2.5.2",
+    # Uses any graphics card, and the processor where there is none.
+    "onnxruntime-directml==1.24.4; sys_platform == 'win32'",
+    "opencv-python==5.0.0.93",
+]
+checks = [
+    "basedpyright==1.40.2",
+    "complexipy==9.0.0",
+    "detect-secrets",
+    "import-linter==2.17",
+    "pip-audit",
+    "ruff==0.17.7",
+    "vulture==2.16",
+]
+
+[tool.uv]
+package = false
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+# Each group has an environment of its own, so none may move another.
+conflicts = [
+    [
+        { group = "linux" },
+        { group = "container" },
+        { group = "windows" },
+        { group = "checks" },
+    ],
+]
+
+[tool.uv.sources]
+torch = [
+    { index = "torch-cuda", group = "linux" },
+    { index = "torch-cpu", group = "container" },
+]
+
+[[tool.uv.index]]
+name = "torch-cuda"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "torch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

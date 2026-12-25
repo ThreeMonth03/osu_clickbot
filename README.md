@@ -13,6 +13,14 @@ Windows 擷取視窗 → 288×224 畫面 → CNN 找物件 → 追蹤縮圈、�
 
 模型與測試結果見 [docs/detector.md](docs/detector.md)。
 
+## 安裝
+
+需要 WSL 與 [uv](https://docs.astral.sh/uv/getting-started/installation/)，Windows 端的 `uv.exe` 放在 `osu-ai-lab\tools` 或 PATH。在 WSL 執行一次，Linux 與 Windows 兩邊的套件就都裝好；重複執行不會改變任何東西：
+
+```bash
+make install
+```
+
 ## 使用
 
 所有功能都是同一個入口的子指令，不加參數會列出全部：
@@ -112,10 +120,14 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 ## 開發
 
 ```bash
-make check                  # 全部檢查，平行執行
+make                        # 列出所有指令
+make check                  # 檢查目前的檔案，平行執行
 make check LANES="lint tests"
+make ci-dev                 # 在容器裡檢查最後一個 commit
 make format
 ```
+
+`make ci-dev` 只需要 Docker 與 Git。第一次會把所有鎖定的套件包成一個約 1.5 GB 的映像檔，之後套件沒變就直接使用，所以每台電腦的檢查結果都一樣。
 
 | 文件 | 內容 |
 |---|---|

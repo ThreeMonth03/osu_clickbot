@@ -15,7 +15,8 @@
 | `packages` | pip-audit | 鎖定的套件有已知漏洞（需要網路） |
 | `tests` | pytest | 測試失敗，或出現警告 |
 
-- 工具版本只鎖在 `dependencies/lint/uv.lock`，pre-commit 也呼叫同一支腳本。
+- 所有套件的版本只寫在 `dependencies/pyproject.toml`，四組各自獨立：`linux`、`windows`、`container`、`checks`。改完執行 `uv lock --project dependencies`，再執行 `make install`。
+- `make check` 檢查目前的檔案；`make ci-dev` 在乾淨的容器裡檢查最後一個 commit，開 PR 前要通過。pre-commit 也呼叫同一支腳本。
 - 先修原因，再考慮例外。例外寫在那一行並說明理由，不用整份忽略。
 - 要在 commit 前自動檢查：`uvx pre-commit install`。
 

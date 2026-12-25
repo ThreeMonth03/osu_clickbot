@@ -16,6 +16,8 @@ def parts(tmp_path):
         "runtime/tcl/init.tcl",
         "packages/numpy/__init__.py",
         "packages/cv2/opencv_videoio_ffmpeg_64.dll",
+        "packages/sympy/__init__.py",
+        "packages/sympy-1.14.0.dist-info/METADATA",
         "models/any_name.onnx",
         "models/any_name.json",
         "models/another.onnx",
