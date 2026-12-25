@@ -164,6 +164,22 @@ def test_hidden_notes_use_the_rate_of_the_one_note_seen_to_the_end():
     assert np.abs(late).max() < 40  # It was 80 with the slopes of HD notes.
 
 
+def test_many_hidden_notes_overrule_one_wrong_first_reading():
+    first, preempt, wrong = 900, 555, 800
+    hits = [1100 + 200 * i for i in range(24)]
+
+    def heads_at(now):
+        left = (first - now) / wrong
+        whole = Detection(40, 60, 0.9, left, radius=16.0)
+        shown = [whole] if 0 <= left < 0.9 else []
+        for number, hit in enumerate(hits):
+            shown += hidden_note(now, hit, 60 + 45 * (number % 5), preempt)
+        return shown
+
+    _, tracker = play(heads_at, hits[-1])
+    assert tracker.rate == pytest.approx(1 / preempt, rel=0.03)
+
+
 def test_a_ring_crossing_the_first_note_does_not_change_the_rate():
     # Only the first note shows its ring to the end with HD, and for a while
     # its readings are of the note beside it.
