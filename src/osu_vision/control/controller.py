@@ -13,10 +13,9 @@ from dataclasses import dataclass
 from itertools import pairwise
 from math import cos, inf, pi, sin
 
-import numpy as np
-
+from osu_vision.control.ball import Ball, Pace
 from osu_vision.control.command import Command
-from osu_vision.control.motion import Motion, MotionLimits, shorten
+from osu_vision.control.motion import Motion, MotionLimits
 from osu_vision.frame import CENTRE_X, CENTRE_Y
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.reading import Detection
@@ -51,9 +50,11 @@ class Timing:
     ball_wait_ms: float = 160.0  # From the press to the first sight of one.
     ball_gone_ms: float = 60.0  # Frames without it for this long: move on.
     ball_return_ms: float = 200.0  # But take it up again until then.
-    ball_guess_ms: float = 90.0  # An older sighting tells no place any more.
     ball_lookahead_ms: float = 30.0
     ball_leave_ms: float = 45.0  # No slider lasts until this close to a note.
+    # The game asks for the last 36 ms only once. The end is never known to the
+    # millisecond, so the ball is let go well inside of them.
+    tail_early_ms: float = 10.0
     spin_period_ms: float = 130.0
     spin_on_ms: float = 150.0  # After the last sight of a spinner.
     sweep_until_ms: float = 250.0  # With FL, look around until then.
@@ -71,52 +72,6 @@ class Aim:
     ball_slack: float = 0.5  # Trail it by this much, in circle radii.
     spin_radius_px: float = 28.0
     sweep_px: tuple[float, float] = (85.0, 62.0)
-
-
-class _Ball:
-    """A slider ball that may appear where a note was just pressed.
-
-    Its times are those of the frames that show it.
-    """
-
-    MEMORY_MS = 45.0  # Longer would cut corners, shorter would shake.
-    TURN_PX = 1.5  # Less may be an error of the reading.
-
-    def __init__(self, start_ms: float, spot: complex, expected: bool):
-        self.position, self.velocity = spot, 0j
-        self.start_ms, self.seen_ms = start_ms, -inf
-        self.expected = expected  # The note looked like a slider.
-        self.visible = False
-        self._sightings = deque([(start_ms, spot)])
-        self._corner = spot  # Where it turned last, or began.
-        self._bound_for: complex | None = None  # Known after one turn.
-
-    def at(self, moment_ms: float, guess_ms: float) -> complex:
-        """Where it is likely to be, from its last place and speed."""
-        since = max(self.seen_ms, self.start_ms)
-        way = self.velocity * min(max(moment_ms - since, 0.0), guess_ms)
-        if self._bound_for is not None:  # It ends or turns there.
-            way = shorten(way, abs(self._bound_for - self.position))
-        return self.position + way
-
-    def add(self, now_ms: float, spot: complex) -> None:
-        step = spot - self.position
-        back = (step * self.velocity.conjugate()).real < 0
-        if back and abs(step) > self.TURN_PX:  # The slider turned round.
-            self.velocity = step / abs(step) * abs(self.velocity)
-            self._bound_for, self._corner = self._corner, self.position
-            self._sightings.clear()
-        self.position, self.seen_ms, self.visible = spot, now_ms, True
-        self._sightings.append((now_ms, spot))
-        while now_ms - self._sightings[0][0] > self.MEMORY_MS:
-            self._sightings.popleft()
-        times = np.array([t for t, _ in self._sightings], np.float64)
-        spots = np.array([s for _, s in self._sightings])
-        if times[-1] - times[0] < 6:  # Too short to tell a speed.
-            return
-        times -= times.mean()
-        slope = times @ (spots - spots.mean()) / (times @ times)
-        self.velocity = complex(slope)
 
 
 class Controller:
@@ -143,7 +98,8 @@ class Controller:
         self._press_until = -inf
         self._press_count = 0
         self._let_go = True  # Of the key, since the latest press.
-        self._ball: _Ball | None = None  # Set while a slider may be held.
+        self._ball: Ball | None = None  # Set while a slider may be held.
+        self._pace = Pace()
         self._spinning_until = -inf
 
     def observe(self, now_ms: float, sight: Sight) -> None:
@@ -162,15 +118,15 @@ class Controller:
         if self._ball is not None:
             self._update_ball(self._ball, now_ms, sight.balls)
 
-    def _update_ball(self, ball: _Ball, now_ms, balls: list[Detection]):
-        spots = [complex(b.x, b.y) for b in balls]
+    def _update_ball(self, ball: Ball, now_ms, balls: list[Detection]):
         # Next to where it should be by now, or where it was: it may turn.
-        guess = ball.at(now_ms, self.timing.ball_guess_ms)
+        guess = ball.at(now_ms)
         gaps = [
-            min(abs(spot - guess), abs(spot - ball.position)) for spot in spots
+            min(abs(spot - guess), abs(spot - ball.position))
+            for spot in (complex(b.x, b.y) for b in balls)
         ]
         if gaps and min(gaps) < self.aim.ball_jump_px:
-            ball.add(now_ms, spots[gaps.index(min(gaps))])
+            ball.add(now_ms, balls[gaps.index(min(gaps))])
         elif now_ms - ball.seen_ms > self.timing.ball_gone_ms:
             ball.visible = False
 
@@ -286,45 +242,59 @@ class Controller:
             Press(now_ms, spot.real, spot.imag, track.is_slider)
         )
         # A ball showing up there is better proof of a slider than its head.
-        self._ball = _Ball(
-            now_ms + timing.lead_ms, complex(track.x, track.y), track.is_slider
-        )
+        self._begin_ball(track, now_ms + timing.lead_ms)
 
-    def _held_ball(self, now_ms, due) -> _Ball | None:
+    def _begin_ball(self, track: Track, start_ms: float) -> None:
+        if self._ball is not None:
+            self._pace.learn(self._ball)
+        slides = track.is_slider
+        way = track.way if slides else None
+        after = self._queue[0].due_ms - start_ms if self._queue else inf
+        speed = self._pace.expect(way, after)
+        spot = complex(track.x, track.y)
+        self._ball = Ball(start_ms, spot, way, speed, slides)
+
+    def _held_ball(self, now_ms, due) -> Ball | None:
         if self._ball is None:
             return None
         ball, timing = self._ball, self.timing
         moment = now_ms + timing.lead_ms
         waiting = moment < ball.start_ms + timing.ball_wait_ms
         returning = moment < ball.seen_ms + timing.ball_return_ms
-        if not (waiting or returning) or due <= self._leave_ms():
+        if not (waiting or returning) or due <= self._leave_ms(ball, moment):
+            self._pace.learn(ball)
             self._ball = None
             return None
         unseen = ball.seen_ms == -inf
         return ball if ball.visible or (ball.expected and unseen) else None
 
-    def _leave_ms(self) -> float:
+    def _leave_ms(self, ball: Ball, moment: float) -> float:
         """How long before the next press the ball must be let go."""
         shortest = self.timing.ball_leave_ms
         if not self._queue:
             return shortest
         spot = complex(self._queue[0].x, self._queue[0].y)
-        needed = self.motion.time_to(spot, self.aim.reach * self._radius)
-        return max(shortest, needed)
+        close = self.aim.reach * self._radius
+        kept_ms = ball.end_ms - self.timing.tail_early_ms
+        if moment > kept_ms:
+            return self.timing.travel_ms
+        if kept_ms < inf:  # Is there time enough after the end?
+            after = self._queue[0].due_ms - kept_ms
+            hop = Motion(ball.at(kept_ms), self.motion.limits)
+            if hop.time_to(spot, close) < after:
+                return shortest
+        return max(shortest, self.motion.time_to(spot, close))
 
-    def _follow_ball(self, ball: _Ball, now_ms, elapsed):
+    def _follow_ball(self, ball: Ball, now_ms, elapsed):
         if now_ms < self._press_until or not self._over_next_note():
             self._press_until = max(self._press_until, now_ms + 5)
         timing = self.timing
         ahead = timing.ball_lookahead_ms
-        # What the hands do now shows only `lead_ms` later.
-        goal = ball.at(now_ms + timing.lead_ms + ahead, timing.ball_guess_ms)
-        # Trailing a little costs nothing, and halves the way if it turns.
-        behind = ball.position - goal
-        slack = min(abs(behind), self.aim.ball_slack * self._radius)
-        if slack:
-            goal += behind / abs(behind) * slack
-        self.motion.step(goal, elapsed, ahead, ball.velocity)
+        # What the hands do now shows only `lead_ms` later. Trailing a little
+        # costs nothing, and halves the way if the ball turns.
+        moment = now_ms + timing.lead_ms + ahead
+        goal = ball.at(moment, self.aim.ball_slack * self._radius)
+        self.motion.step(goal, elapsed, ahead, ball.velocity(moment))
 
     def _over_next_note(self) -> bool:
         """Whether a key pressed again would hit the next note instead."""

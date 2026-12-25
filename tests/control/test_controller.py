@@ -3,16 +3,24 @@ import pytest
 
 from osu_vision.control.controller import Aim, Controller, Timing
 from osu_vision.control.motion import MotionLimits
-from osu_vision.frame import CENTRE_X, CENTRE_Y
+from osu_vision.frame import CENTRE_X, CENTRE_Y, WAY_PX
 from osu_vision.perception.perception import Sight
-from osu_vision.perception.reading import Detection
+from osu_vision.perception.reading import Detection, Way
 from osu_vision.perception.tracker import Track
 
 LIMITS = MotionLimits()
 
 
-def track(x, y, hit, slider=False):
-    return Track(x, y, slider_votes=1 if slider else -1, hit_ms=hit)
+def track(x, y, hit, slider=False, way=None):
+    votes = 1 if slider or way else -1
+    return Track(x, y, slider_votes=votes, hit_ms=hit, way=way)
+
+
+def straight(to_the_end, turns=False):
+    """The way of a slider on a line; the sign tells left from right."""
+    side = 1 if to_the_end > 0 else -1
+    steps = tuple(complex(side * min(px, abs(to_the_end))) for px in WAY_PX)
+    return Way(steps, 1.0 if turns else -1.0, 0.1)
 
 
 def run(controller, tracks, until, ball_at=lambda now: [], spinning=False):
@@ -150,16 +158,18 @@ def test_slider_is_held_and_followed_until_the_ball_disappears():
     def ball(now):
         if not 300 < now < 600:
             return []
-        return [Detection(60 + (now - 300) * 0.2, 80, 0.9)]
+        rolled = (now - 300) * 0.2
+        way = straight(60 - rolled)
+        return [Detection(60 + rolled, 80, 0.9, way=way)]
 
-    notes = [track(60, 80, 300, slider=True)]
+    notes = [track(60, 80, 300, way=straight(60))]
     history = run(Controller(), notes, 800, ball)
     assert all(history[now].pressed for now in range(302, 600))
     error = [
         abs(history[now].x - (60 + (now - 300) * 0.2))
         for now in range(360, 595)
     ]
-    assert max(error) < 8
+    assert max(error) < 10  # It trails by half a radius on purpose.
     assert not history[700].pressed
     assert_smooth(history)
 
@@ -198,10 +208,16 @@ def test_a_slider_is_kept_from_head_to_end_in_real_play(slides):
     end = start + slides * one_way
 
     def ball(now):
-        away = one_way - abs((now - start) % (2 * one_way) - one_way)
-        return [Detection(60 + speed * away, 80, 1.0)] * (start < now < end)
+        slide, since = divmod(now - start, one_way)
+        returns = slide % 2 == 1
+        away = speed * (one_way - since if returns else since)
+        left = -away if returns else speed * one_way - away
+        way = straight(left or 0.1, slide < slides - 1)
+        spot = Detection(60 + away, 80, 1.0, way=way)
+        return [spot] * (start < now < end)
 
-    notes = [track(60, 80, start, slider=True), track(220, 180, end + 200)]
+    way = straight(speed * one_way, slides > 1)
+    notes = [track(60, 80, start, way=way), track(220, 180, end + 200)]
     shown = play_live(notes, ball, end + 100, blind=(15, 19))
     follow = 2.4 * 18  # The radius of the follow circle.
     for now in range(start + 2, end - 36):
@@ -210,6 +226,37 @@ def test_a_slider_is_kept_from_head_to_end_in_real_play(slides):
         away = np.hypot(shown[now].x - spot.x, shown[now].y - spot.y)
         assert away < follow, now - start
     assert len(rises(shown)) == 1
+
+
+@pytest.mark.parametrize("before", [0.2, 1.2])
+def test_a_fast_slider_is_kept_whatever_came_before(before):
+    """It lasts 90 ms, and its ball is first seen after about 60."""
+    start, lasts, length = 500, 90, 90
+    notes = [
+        track(60, 60, 200, way=straight(120 * before)),
+        track(60, 150, start, way=straight(length)),
+        track(150, 60, start + 2 * lasts),
+    ]
+
+    def ball(now):
+        found = []
+        for y, begin, ms, speed in (
+            (60, 200, 120, before),
+            (150, start, lasts, length / lasts),
+        ):
+            rolled = speed * (now - begin)
+            if begin < now < begin + ms:
+                way = straight(speed * ms - rolled)
+                found.append(Detection(60 + rolled, y, 1.0, way=way))
+        return found
+
+    shown = play_live(notes, ball, 700)
+    for now in range(start + 2, start + lasts - 30):
+        (spot,) = ball(now)
+        assert shown[now].pressed, now - start
+        away = np.hypot(shown[now].x - spot.x, shown[now].y - spot.y)
+        assert away < 2.4 * 18, now - start
+    assert len(rises(shown)) == 3
 
 
 def test_the_cursor_waits_at_a_slider_until_its_ball_is_seen():

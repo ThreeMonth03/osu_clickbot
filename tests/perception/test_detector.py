@@ -10,6 +10,7 @@ from osu_vision.frame import (
     CHANNELS,
     HEAD,
     HEIGHT,
+    WAY_PX,
     WIDTH,
 )
 from osu_vision.perception.detector import (
@@ -49,6 +50,23 @@ def test_labels_decode_back_to_object_positions_and_progress():
     )
     assert np.isclose(heads[0].approach, 0.5)
     assert np.allclose((balls[0].x, balls[0].y), to_pixels((325, 300)), atol=2)
+
+
+def test_the_way_of_a_slider_is_read_from_its_head_and_its_ball():
+    path = np.linspace([100, 200], [200, 200], 26).astype(np.float32)
+    objects = [
+        HitObject(SLIDER, 100, 200, 1100, 1500, path=path, slides=2),
+        HitObject(CIRCLE, 400, 200, 1300, 1300),
+    ]
+    (first, other), _, _ = decoded(labels_of(objects, 1000))
+    assert other.way is None
+    # The path is 50 frame pixels long; further on the ball stays at its end.
+    wanted = np.minimum(WAY_PX, 50)
+    assert np.allclose(first.way.steps, wanted, atol=0.05)
+    assert first.way.turns > 0
+    _, (ball,), _ = decoded(labels_of(objects, 1400))  # Half the way back.
+    assert np.allclose(ball.way.steps, -np.minimum(WAY_PX, 25), atol=0.05)
+    assert ball.way.turns == 0
 
 
 def test_every_note_of_a_stack_is_labelled_at_its_place():

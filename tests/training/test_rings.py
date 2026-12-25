@@ -40,8 +40,8 @@ def test_notes_come_back_out_of_the_labels_even_from_a_stack():
     labels = Labels(radius=16.0)
     drawn = [(100.4, 80.2, 0.2), (101.9, 81.8, 0.4), (30.0, 40.0, 0.7)]
     for x, y, approach in drawn:
-        labels.head((x, y), approach, False, False)
-    labels.head((200.0, 150.0), 0.5, False, True)
+        labels.head((x, y), approach, None)
+    labels.head((200.0, 150.0), 0.5, None, True)
     *notes, faded = notes_of(labels.target.astype(np.float16))
     assert faded.hidden
     found = sorted((note.x, note.y, note.approach) for note in notes)
@@ -91,8 +91,8 @@ def test_with_hidden_the_stacked_notes_are_wanted_as_faded_ones():
 def test_labels_say_where_a_note_is_too_faint():
     labels = Labels(radius=16.0)
     labels.ignore_head((101.0, 81.0))  # They come first in every scene.
-    labels.head((100.0, 80.0), 0.5, False, True)
-    labels.head((200.0, 80.0), 0.5, False, True)
+    labels.head((100.0, 80.0), 0.5, None, True)
+    labels.head((200.0, 80.0), 0.5, None, True)
     pixels = np.zeros((1, HEIGHT, WIDTH, 9), np.uint8)
     clip = pixels, [labels.target], [labels.weight]
     _, _, weight = examples(*clip, np.random.default_rng(0))
@@ -168,7 +168,7 @@ def batches(first):
         rng = np.random.default_rng(number)
         pixels = rng.integers(0, 256, (3, HEIGHT, WIDTH, 9), np.uint8)
         labels = Labels(radius=16.0)
-        labels.head((100, 80), 0.4, False, False)
+        labels.head((100, 80), 0.4, None)
         clips = pixels, [labels.target] * 3, [labels.weight] * 3
         parts = examples(*clips, rng)
         yield [batch_of(*parts)] * SETTINGS.batches

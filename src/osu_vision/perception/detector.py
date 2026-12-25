@@ -19,10 +19,15 @@ from osu_vision.frame import (
     HISTORY_LAGS_MS,
     IS_SLIDER,
     SIZE,
+    TURNS,
+    WAY,
+    WAY_DOUBT,
+    WAY_PX,
+    WAY_UNIT_PX,
 )
 from osu_vision.perception.reading import BIAS_KNOTS
 
-TASK = "object_detector_v4"
+TASK = "object_detector_v5"
 FINER = 2  # Output cells per side of one stride-4 feature.
 
 
@@ -96,6 +101,22 @@ def _heatmap_loss(logits, truth, weight, positive):
     return -total.sum() / positive.sum().clamp(min=1)
 
 
+def _way_loss(output, target, balls, heads):
+    """How well the way of every slider is read, on the scale of its parts."""
+    sliders = (balls + heads * target[:, IS_SLIDER]).clamp(max=1)
+    count = sliders.sum().clamp(min=1)
+    # A quarter of the distance is as bad far away as a few pixels nearby.
+    far = output.new_tensor(WAY_PX).repeat_interleave(2) / 4 + 4
+    apart = (output[:, WAY] - target[:, WAY]).abs() * WAY_UNIT_PX
+    error = (apart / far[None, :, None, None]).mean(1)
+    doubt = output[:, WAY_DOUBT].clamp(-4, 2)
+    turning = functional.binary_cross_entropy_with_logits(
+        output[:, TURNS], target[:, TURNS], reduction="none"
+    )
+    total = error + 0.2 * (error * torch.exp(-doubt) + doubt) + 0.3 * turning
+    return (total * sliders).sum() / count
+
+
 def detector_loss(output, target, weight):
     """Heatmaps everywhere; the other channels only at labelled centres."""
     truth = target[:, :3]
@@ -123,6 +144,7 @@ def detector_loss(output, target, weight):
         + 0.2 * likelihood.sum() / head_count
         + 2 * (size * heads).sum() / head_count
         + 0.3 * (trait.sum(1) * heads).sum() / head_count
+        + _way_loss(output, target, positive[:, BALL], heads)
     )
 
 

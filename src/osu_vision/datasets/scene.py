@@ -15,9 +15,9 @@ import numpy as np
 
 from osu_vision.datasets import drawing, effects
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
-from osu_vision.datasets.labels import Labels
+from osu_vision.datasets.labels import Labels, WayAhead
 from osu_vision.datasets.style import OSU_CENTRE, Style
-from osu_vision.frame import RING_GROWTH
+from osu_vision.frame import RING_GROWTH, WAY_PX
 
 VISIBLE_ALPHA = 0.35
 # Measured on lab recordings at AR4/CS3 and AR10/CS4: the hit circle outline
@@ -308,9 +308,17 @@ def label_moment(
         if now <= play.gone_ms[shown.index]:
             heads.append((obj, style.hidden and not play.shows(shown.index)))
         if obj.kind == SLIDER and obj.start_ms < now < obj.end_ms:
-            labels.ball(style.to_pixels(obj.position_at(now)))
+            spot = style.to_pixels(obj.position_at(now))
+            labels.ball(spot, _way_ahead(obj, now, style))
     _label_heads(labels, heads, now, style)
     return labels
+
+
+def _way_ahead(slider: HitObject, now, style: Style) -> WayAhead:
+    distances = np.array((0.0, *WAY_PX)) / style.scale
+    points, turns = slider.way_from(now, distances)
+    pixels = np.array([style.to_pixels(point) for point in points])
+    return WayAhead(pixels[1:] - pixels[0], turns)
 
 
 def _label_heads(labels: Labels, heads, now, style: Style) -> None:
@@ -322,7 +330,9 @@ def _label_heads(labels: Labels, heads, now, style: Style) -> None:
         point = style.to_pixels((obj.x, obj.y))
         if alpha >= VISIBLE_ALPHA:
             approach = remaining / style.preempt
-            clear.append((point, approach, obj.kind == SLIDER, hidden))
+            slides = obj.kind == SLIDER
+            way = _way_ahead(obj, obj.start_ms, style) if slides else None
+            clear.append((point, approach, way, hidden))
         elif alpha > 0:
             labels.ignore_head(point)
     for head in clear:

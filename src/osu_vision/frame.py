@@ -14,8 +14,14 @@ CENTRE_X, CENTRE_Y = (WIDTH - 1) / 2, (HEIGHT - 1) / 2
 # Detector output: three heatmaps, then values that count at their peaks.
 HEAD, BALL, SPIN = range(3)
 OFFSET_X, OFFSET_Y, APPROACH, IS_SLIDER, DOUBT, HIDDEN, SIZE = range(3, 10)
-CHANNELS = 10
 SIZE_UNIT_PX = 28.0  # SIZE is the note radius in this unit; CS0 is about 1.
+# At slider heads and balls: where the ball will be after rolling this far, as
+# x and y from where it is now. Past the end of the slider it stays there.
+WAY_PX = 10.0, 22.0, 40.0, 70.0, 120.0, 200.0
+WAY = slice(10, 10 + 2 * len(WAY_PX))
+WAY_UNIT_PX = 32.0
+TURNS, WAY_DOUBT = WAY.stop, WAY.stop + 1  # Whether it comes back from there.
+CHANNELS = WAY.stop + 2
 
 # An approach ring appears this many radii outside its note, plus one.
 RING_GROWTH = 2.84

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 
 from osu_vision.frame import (
@@ -17,6 +19,9 @@ from osu_vision.frame import (
     SIZE,
     SIZE_UNIT_PX,
     SPIN,
+    TURNS,
+    WAY,
+    WAY_UNIT_PX,
     WIDTH,
 )
 
@@ -39,6 +44,13 @@ def _around(cell, reach: int) -> tuple[slice, slice]:
 
 # In light radii: where notes get hard to see, where the target ends, darkness.
 LIGHT_ENDS = 1.18, 1.28, 1.4
+
+
+class WayAhead(NamedTuple):
+    """Where a slider ball goes from here: see `frame.WAY`."""
+
+    steps: np.ndarray  # Frame pixels from the ball, one row per distance.
+    turns: bool
 
 
 class Labels:
@@ -70,6 +82,13 @@ class Labels:
         row, column = cell
         self.target[OFFSET_X, row, column] = point[0] / STRIDE - column
         self.target[OFFSET_Y, row, column] = point[1] / STRIDE - row
+
+    def _way(self, cell, way: WayAhead | None):
+        if way is not None:
+            row, column = cell
+            steps = way.steps.ravel() / WAY_UNIT_PX
+            self.target[WAY, row, column] = steps
+            self.target[TURNS, row, column] = way.turns
 
     def ignore_head(self, point):
         """The object is there, but too faint to demand an answer."""
@@ -103,8 +122,11 @@ class Labels:
             cell = taken + np.round(FREE_CELLS * away).astype(int)
         return None
 
-    def head(self, point, approach: float, is_slider: bool, hidden=False):
-        """Mark a head. Call for the earliest first: it keeps its place."""
+    def head(self, point, approach: float, way: WayAhead | None, hidden=False):
+        """Mark a head, a slider's with its way.
+
+        Call for the earliest first: it keeps its place.
+        """
         cell = self._free_cell(point)
         if not cell:
             return
@@ -118,14 +140,16 @@ class Labels:
         self._peak(HEAD, cell)
         self._offset(cell, point)
         self.target[APPROACH][cell] = approach
-        self.target[IS_SLIDER][cell] = is_slider
+        self.target[IS_SLIDER][cell] = way is not None
+        self._way(cell, way)
         self.target[HIDDEN][cell] = hidden
         self.target[SIZE][cell] = self._size
 
-    def ball(self, point):
+    def ball(self, point, way: WayAhead | None = None):
         cell = self._cell(point)
         if cell:
             self._peak(BALL, cell)
+            self._way(cell, way)
             self._offset(cell, point)  # A head in this cell overwrites it.
 
     def darken(self, centre, radius: float):

@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from osu_vision.perception.reading import Detection
+from osu_vision.perception.reading import Detection, Way
 
 UNKNOWN_PREEMPT_MS = 700.0  # Until the first notes show the real one.
 # Per ms: AR0 with HT is 1/2400, AR11 is 1/300.
@@ -94,6 +94,8 @@ class Track:
     samples: list[tuple[float, float, float]] = field(default_factory=list)
     slider_votes: float = 0.0
     hidden_votes: float = 0.0
+    way: Way | None = None  # Of a slider: the mean of all readings.
+    way_weight: float = 0.0
     hit_ms: float | None = None
     error_ms: float = np.inf  # Expected error of the hit time.
     nudge_ms: float = 0.0  # Correction from the beat of the music.
@@ -113,6 +115,19 @@ class Track:
     @property
     def is_slider(self) -> bool:
         return self.slider_votes > 0
+
+    def add_way(self, way: Way) -> None:
+        """A slider grows, and with HD it fades: its best readings count."""
+        weight = 1 / way.doubt**2
+        known = self.way or way
+        self.way_weight += weight
+        share = weight / self.way_weight
+        steps = zip(known.steps, way.steps, strict=True)
+        self.way = Way(
+            tuple(old + share * (new - old) for old, new in steps),
+            known.turns + share * (way.turns - known.turns),
+            known.doubt + share * (way.doubt - known.doubt),
+        )
 
     @property
     def due_ms(self) -> float:
@@ -337,6 +352,8 @@ class HitTracker:
         track.radius += (head.radius - track.radius) * blend
         track.slider_votes += 1 if head.is_slider else -1
         track.hidden_votes += 1 if head.hidden else -1
+        if head.way:
+            track.add_way(head.way)
         overdue = track.hit_ms is not None and now_ms > track.hit_ms
         if not overdue:  # Later readings say nothing.
             track.samples.append((now_ms, head.approach, head.doubt))

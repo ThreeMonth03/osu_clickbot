@@ -19,6 +19,10 @@ from osu_vision.frame import (
     SIZE,
     SIZE_UNIT_PX,
     SPIN,
+    TURNS,
+    WAY,
+    WAY_DOUBT,
+    WAY_UNIT_PX,
     WIDTH,
 )
 
@@ -39,6 +43,18 @@ class Network(Protocol):
 
 
 @dataclass(frozen=True)
+class Way:
+    """Where a slider goes from its head, or from its ball.
+
+    One step per distance of `frame.WAY_PX`, as x + iy in frame pixels.
+    """
+
+    steps: tuple[complex, ...]
+    turns: float  # Above 0 if the ball comes back from the end.
+    doubt: float  # The expected error, as a share of the distance.
+
+
+@dataclass(frozen=True)
 class Detection:
     """Pixel position in the frame; approach runs 1 -> 0 at hit time.
 
@@ -53,6 +69,7 @@ class Detection:
     doubt: float = 0.02
     hidden: bool = False  # Without an approach circle, as with HD.
     radius: float = 18.0
+    way: Way | None = None  # Of heads that look like sliders, and of balls.
 
 
 def unbiased(reading: float, table: np.ndarray) -> float:
@@ -74,6 +91,15 @@ def _peaks(
     ]
 
 
+def _way(cell: np.ndarray) -> Way:
+    across, down = cell[WAY].reshape(-1, 2).T.astype(np.float64) * WAY_UNIT_PX
+    return Way(
+        tuple((across + 1j * down).tolist()),
+        float(np.clip(cell[TURNS], -4, 4)),
+        float(np.exp(np.clip(cell[WAY_DOUBT], -4, 2))),
+    )
+
+
 def decode(
     output: np.ndarray,
     threshold: float = 0.4,
@@ -92,6 +118,7 @@ def decode(
         found = []
         for row, column, score in _peaks(output[channel], threshold):
             cell = output[:, row, column]
+            slides = channel == BALL or cell[IS_SLIDER] > 0
             dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *OFFSETS)
             found.append(
                 Detection(
@@ -103,6 +130,7 @@ def decode(
                     float(np.exp(np.clip(cell[DOUBT], -7, 0))),
                     bool(cell[HIDDEN] > 0),
                     float(cell[SIZE]) * SIZE_UNIT_PX,
+                    _way(cell) if slides else None,
                 )
             )
         return found
