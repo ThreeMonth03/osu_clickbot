@@ -77,14 +77,21 @@ def unroll(pixels: np.ndarray, places, radii) -> np.ndarray:
 
 
 def listed(odds: np.ndarray) -> list[tuple[float, float]]:
-    """The radius and the probability of every line in one answer."""
+    """The radius and the probability of every line in one answer.
+
+    The network learned lines with the profile of a bell curve. The logarithm
+    of one is a parabola, and three values of that tell where its top is, even
+    when the next line begins right beside it.
+    """
     chance = 1 / (1 + np.exp(-odds.astype(np.float64)))
     beside = np.pad(chance, 1)
     peak = (chance >= beside[:-2]) & (chance > beside[2:]) & (chance > ENOUGH)
     found = []
     for middle in np.nonzero(peak)[0]:
-        near = np.arange(max(0, middle - 2), min(RADII, middle + 3))
-        place = (chance[near] * near).sum() / chance[near].sum()
+        place = float(middle)
+        if 0 < middle < RADII - 1:
+            before, top, after = np.log(chance[middle - 1 : middle + 2])
+            place += (before - after) / (2 * (before - 2 * top + after))
         found.append((float(radius_at(place)), float(chance[middle])))
     return found
 

@@ -88,6 +88,14 @@ def test_a_ring_between_two_bins_is_read_between_them():
     assert radius_at(30) < radius < radius_at(31)
 
 
+def test_a_line_right_beside_another_does_not_pull_it_over():
+    places = np.array([30.1, 33.3])
+    gaps = np.arange(RADII) - places[:, None]
+    chance = np.exp(-(gaps**2) / (2 * 0.9**2)).max(0).clip(1e-4, 1 - 1e-4)
+    found = [radius for radius, _ in listed(np.log(chance / (1 - chance)))]
+    assert found == pytest.approx(list(radius_at(places)), abs=0.002)
+
+
 def test_notes_that_the_detector_blended_are_told_apart():
     """Two notes on one spot, read once and with an average in between."""
     image = ring_image((140, 110, 0.2), (140, 110, 0.5))
