@@ -244,3 +244,92 @@ def test_a_single_hidden_sighting_is_forgotten():
     for now in np.arange(8, 1000, 8.0):
         tracker.update(now, [])
     assert tracker.tracks == []
+
+
+def play(heads_at, until, frame_ms=8.0):
+    """Press what is due, and return the presses and the tracker."""
+    tracker, presses = HitTracker(), []
+    for now in np.arange(0, until, frame_ms):
+        for track in tracker.update(now, heads_at(now)):
+            if track.due_ms <= now:
+                track.done_ms = now
+                presses.append((now, track.x))
+    return presses, tracker
+
+
+def hidden_note(now, hit, x, preempt=450, radius=16.0):
+    """One note with HD, as long as it can be read."""
+    left = (hit - now) / preempt
+    if not 0.4 < left < 0.9:
+        return []
+    return [Detection(x, 90, 0.9, left, hidden=True, radius=radius)]
+
+
+def test_a_spinner_that_looks_like_a_slow_note_does_not_change_the_rate():
+    hits = [(500 + 300 * i, 40 + 20 * i) for i in range(3)]
+    later = [(3500 + 300 * i, 40 + 20 * i) for i in range(3)]
+
+    def heads(now):
+        first = 400 - now  # Only the first note keeps its ring with HD.
+        seen = [Detection(20, 90, 0.9, first / 450)] if first > 0 else []
+        if 1500 < now < 2300:  # The middle of the spinner, half as large.
+            seen.append(Detection(128, 96, 0.5, (2300 - now) / 900, radius=8))
+        notes = (hidden_note(now, *hit) for hit in [*hits, *later])
+        return [*seen, *(head for note in notes for head in note)]
+
+    presses, tracker = play(heads, 4600)
+    assert tracker.rate * 450 == pytest.approx(1, abs=0.02)
+    assert [round(x) for _, x in presses[-3:]] == [40, 60, 80]
+    late = [
+        now - hit
+        for (now, _), (hit, _) in zip(presses[-3:], later, strict=True)
+    ]
+    assert np.abs(late).max() < 20
+
+
+def test_the_flash_after_a_hit_is_no_hidden_note():
+    hits = [(500 + 300 * i, 40 + 30 * i) for i in range(6)]
+
+    def heads(now):
+        seen = [head for hit in hits for head in hidden_note(now, *hit)]
+        # The first three notes show how large the notes of this map are.
+        flash = [x for hit, x in hits[3:] if 20 < now - hit < 110]
+        # It grows beyond the note and does not come any closer.
+        return seen + [
+            Detection(x + 9, 90, 0.5, 0.5, hidden=True, radius=17.5)
+            for x in flash
+        ]
+
+    presses, _ = play(heads, 2600)
+    assert [round(x) for _, x in presses] == [40, 70, 100, 130, 160, 190]
+
+
+@pytest.mark.parametrize(("radius", "pressed"), [(4.8, 1), (18.0, 0)])
+def test_only_a_note_as_small_as_the_cursor_is_hidden_by_it(radius, pressed):
+    def heads(now):
+        if now > 830:  # The cursor came 70 ms early and waits there.
+            return []
+        return [Detection(80, 80, 0.9, (900 - now) / 750, radius=radius)]
+
+    presses, _ = play(heads, 1200)
+    assert len(presses) == pressed
+
+
+def test_the_next_hidden_note_does_not_take_over_the_one_before_it():
+    first = [(500 + 300 * i, 200) for i in range(3)]
+    pairs = [
+        (start + late, 40 + late / 35)
+        for start in (2000, 2600, 3200)
+        for late in (0, 70)
+    ]
+
+    def heads(now):
+        seen = [head for hit in first for head in hidden_note(now, *hit)]
+        # Two notes this close show as one: the first, until HD hides it.
+        close = [hidden_note(now, *hit) for hit in pairs]
+        return seen + next((note for note in close if note), [])
+
+    presses, _ = play(heads, 3600)
+    times = [now for now, x in presses if x < 100]
+    assert len(times) == len(pairs)
+    assert np.abs(np.subtract(times, [hit for hit, _ in pairs])).max() < 20
