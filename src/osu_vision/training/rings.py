@@ -43,6 +43,8 @@ from osu_vision.perception.rings import (
     RADII,
     RING,
     bin_at,
+    faded_approach,
+    faded_radius,
     listed,
     unroll,
 )
