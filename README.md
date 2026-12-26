@@ -1,8 +1,8 @@
-# osu vision lab
+# CircleSight
 
-看畫面打 osu!lazer 的 AI，可以再聽音樂節拍。它會找出物件、預測點擊時機、規劃平滑的游標軌跡，並操作滑鼠與鍵盤。
+只看畫面打 osu!lazer 的 AI，可以再聽音樂節拍。它會找出物件、預測點擊時機、規劃平滑的游標軌跡，並操作滑鼠與鍵盤。
 
-實驗只使用隔離、未登入的 osu!lazer（`%USERPROFILE%\osu-ai-lab\lazer`），不上傳成績。用它連線遊玩違反 osu! 的規則，帳號可能被停權。
+實驗只使用隔離、未登入的 osu!lazer（`%USERPROFILE%\osu-ai-lab\lazer`），不上傳成績。用它連線遊玩違反 osu! 的規則，帳號可能被停權。本專案不是官方作品，與 osu! 及 ppy 無關。
 
 ## 運作方式
 
@@ -40,8 +40,8 @@ make install
 再於 Windows PowerShell 打包，不會下載任何東西：
 
 ```powershell
-$repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
-& "$env:USERPROFILE\osu-ai-lab\.venv\Scripts\python.exe" "$repo\scripts\osu_lab.py" pack "$env:USERPROFILE\osu-ai-lab\osu-bot" --zip
+$repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
+& "$env:USERPROFILE\osu-ai-lab\.venv\Scripts\python.exe" "$repo\scripts\osu_lab.py" pack "$env:USERPROFILE\osu-ai-lab\CircleSight" --zip
 ```
 
 打開資料夾裡的 `start.cmd`，在遊戲裡按 `F7` 開始。用法見 [docs/tool.md](docs/tool.md)，資料夾裡也有一份。
@@ -54,7 +54,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 2. 於 Windows PowerShell 執行：
 
 ```powershell
-$repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
+$repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
 & "$env:USERPROFILE\osu-ai-lab\.venv\Scripts\python.exe" "$repo\scripts\osu_lab.py" play --seconds 240
 ```
 
@@ -68,7 +68,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 在隔離版選好譜面，按 `F1` 開啟模組選單並選 Autoplay，按 `Enter` 開始。畫面上方要出現「Watching Autoplay」。再於 Windows PowerShell 執行：
 
 ```powershell
-$repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
+$repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
 & "$env:USERPROFILE\osu-ai-lab\.venv\Scripts\python.exe" "$repo\scripts\osu_lab.py" shadow --transport direct --seconds 20
 ```
 

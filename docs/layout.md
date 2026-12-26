@@ -3,7 +3,7 @@
 目錄表達領域，檔名表達責任，不重複上層名稱。做法參考 [depositarAI](https://github.com/ThreeMonth03/depositarAI) 的目錄規範。
 
 ```text
-osu_clickbot/
+CircleSight/
 ├── scripts/
 │   ├── osu_lab.py          唯一的指令入口
 │   ├── install.sh          安裝兩邊的套件（make install）
