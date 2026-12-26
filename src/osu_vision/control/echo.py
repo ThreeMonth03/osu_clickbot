@@ -5,6 +5,9 @@ taken at least one delay after the press, and the last picture with it at most
 one. No single press tells more than the gap between two pictures, but a few
 dozen agree on one delay. It covers the mouse and keyboard, the game, the
 screen and the capture, which is exactly how early the keys must be pressed.
+
+A note that is hit flashes before it goes, and is still read meanwhile. That
+is no part of the delay.
 """
 
 from __future__ import annotations
@@ -16,6 +19,10 @@ import numpy as np
 
 from osu_vision.perception.tracker import Track
 
+# How long a note is read after it was hit. Auto hits exactly on time, and in
+# four recordings of it the notes went 4.7 to 8.1 ms later.
+FLASH_MS = 7.0
+
 
 @dataclass(frozen=True)
 class Listening:
@@ -24,6 +31,7 @@ class Listening:
     gone_ms: float = 60.0  # Out of sight for this long: it was hit.
     longest_ms: float = 250.0  # Still there after this: it was not.
     delays_ms: tuple[int, int] = (3, 50)  # Anything else is a mistake.
+    worst_ms: float = 15.0  # A mistake counts no more than being this far off.
 
 
 @dataclass
@@ -66,11 +74,12 @@ class Echo:
         self._open = waiting
 
     def _measure(self) -> None:
-        """The delay that the fewest pictures contradict."""
+        """The delay that the pictures contradict least."""
         if len(self._closed) < self.listening.fewest:
             return
         first, last = self.listening.delays_ms
         delays = np.arange(first, last + 1)[:, None]
-        shown, gone = np.array(self._closed).T
-        against = (gone < delays).sum(1) + (shown > delays).sum(1)
+        shown, gone = np.array(self._closed).T - FLASH_MS
+        off = np.maximum(shown - delays, 0) + np.maximum(delays - gone, 0)
+        against = np.minimum(off, self.listening.worst_ms).sum(1)
         self.delay_ms = float(delays[against == against.min()].mean())

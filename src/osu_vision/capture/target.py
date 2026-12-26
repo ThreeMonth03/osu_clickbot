@@ -70,9 +70,10 @@ def find_target(
 ) -> Target:
     """Locate the lab client; `size` replaces the crop by a centred box."""
     found_pid, hwnd, client = game_region(pid)
-    display, _ = relative_region(client, displays())
     region = playfield_region(client) if playfield else client
     if size:
         region = centred(region, *size)
-    _, output_region = relative_region(region, [display])
+    # A maximised window reaches a little over the edges of its display, so
+    # only what is filmed has to be inside.
+    display, output_region = relative_region(region, displays())
     return Target(found_pid, hwnd, client, region, output_region, display)

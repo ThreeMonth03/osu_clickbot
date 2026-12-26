@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from osu_vision.control.controller import Controller, Timing
-from osu_vision.control.echo import Echo
+from osu_vision.control.echo import FLASH_MS, Echo
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.tracker import Track
 
@@ -15,7 +15,8 @@ def watch(echo, delay_ms, presses, misread=0.0, seed=0):
     for number in range(presses):
         note, at_ms = Track(0, 0), 1000.0 * number
         echo.pressed(note, at_ms)
-        gone_ms = delay_ms + (rng.random() < misread) * rng.uniform(20, 200)
+        gone_ms = delay_ms + FLASH_MS
+        gone_ms += (rng.random() < misread) * rng.uniform(20, 200)
         first = at_ms + rng.uniform(0, FRAME_MS)
         for now in np.arange(first, at_ms + 400, FRAME_MS):
             if now - at_ms < gone_ms:
@@ -57,7 +58,7 @@ def test_the_controller_comes_to_press_on_time(begins_ms, shift_ms):
                     for press in controller.presses
                     if abs(press.at_ms - note.hit_ms) < 100
                 ]
-                if not pressed or now < pressed[0] + delay_ms:
+                if not pressed or now < pressed[0] + delay_ms + FLASH_MS:
                     note.last_seen_ms = now
             coming = [n for n in notes if abs(n.hit_ms - now) < 600]
             controller.observe(now, Sight(coming, [], False))
