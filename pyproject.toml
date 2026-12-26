@@ -1,5 +1,5 @@
 [project]
-name = "osu-vision-lab"
+name = "circlesight"
 version = "0.2.0"
 description = "Pixel-only osu!lazer player: perception, planning and input"
 readme = "README.md"

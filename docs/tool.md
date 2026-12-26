@@ -1,4 +1,4 @@
-# osu bot 使用說明
+# CircleSight 使用說明
 
 看畫面打 osu!lazer 的工具。它不讀譜面檔，也不讀遊戲的記憶體。
 

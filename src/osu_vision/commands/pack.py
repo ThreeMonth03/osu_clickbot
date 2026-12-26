@@ -16,7 +16,7 @@ from osu_vision.paths import DETECTOR, RINGS, ROOT
 
 START = """@echo off
 chcp 65001 >nul
-title osu bot
+title CircleSight
 "%~dp0python\\python.exe" -s -E -X utf8 "%~dp0app\\scripts\\osu_lab.py" bot %*
 pause
 """
