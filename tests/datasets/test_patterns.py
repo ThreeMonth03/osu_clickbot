@@ -88,7 +88,7 @@ def test_notes_far_apart_in_time_do_not_stack():
 
 
 def test_clips_join_three_frames_and_mostly_show_targets():
-    clips = sample_clips([], 30, np.random.default_rng(1))
+    clips = list(sample_clips([], 30, np.random.default_rng(1)))
     assert {clip.pixels.shape for clip in clips} == {(HEIGHT, WIDTH, 9)}
     with_targets = [(c.labels.target[HEAD] == 1).any() for c in clips]
     assert np.mean(with_targets) > 0.6

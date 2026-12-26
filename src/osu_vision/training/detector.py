@@ -23,9 +23,17 @@ from osu_vision.datasets.clips import (
     WanderingCursor,
     sample_clips,
 )
+from osu_vision.datasets.labels import COLUMNS, ROWS
 from osu_vision.datasets.library import EXAM, TRAINING, draw, entries
 from osu_vision.datasets.recordings import TRAINED_SHARE, recording_labels
 from osu_vision.datasets.style import PREEMPT_RANGE_MS, RADIUS_RANGE
+from osu_vision.frame import (
+    CHANNELS,
+    HEIGHT,
+    HISTORY_LAGS_MS,
+    MAPS,
+    WIDTH,
+)
 from osu_vision.paths import CAPTURED
 from osu_vision.perception.detector import (
     ObjectDetector,
@@ -50,6 +58,7 @@ from osu_vision.training.loop import (
 )
 from osu_vision.workers import worker_pool
 
+LABELLED_TOGETHER = 256  # Frames of a recording.
 CHARTS_PER_CHUNK = 16  # Reading all of them would take longer than drawing.
 HELD_OUT_SEED, HELD_OUT_CHUNKS = 900_000, 4
 CALIBRATION_SEED, CALIBRATION_CHUNKS = 800_000, 16
@@ -77,23 +86,44 @@ def render_chunk(job: tuple[str, int, int]) -> Arrays:
     cv2.setNumThreads(1)
     rng = np.random.default_rng(seed)
     clips = sample_clips(draw(part, CHARTS_PER_CHUNK, rng), count, rng)
+    arrays = _room_for(count, 3 * len(HISTORY_LAGS_MS))
+    for place, clip in enumerate(clips):
+        labels = clip.labels
+        parts = clip.pixels, labels.target, labels.weight
+        for array, value in zip(arrays, parts, strict=True):
+            array[place] = value
+    return arrays
+
+
+def _room_for(count: int, channels: int) -> Arrays:
+    """Pictures, targets and weights, in as few bytes as they need."""
     return (
-        np.stack([clip.pixels for clip in clips]),
-        np.stack([clip.labels.target for clip in clips]).astype(np.float16),
-        np.stack([clip.labels.weight for clip in clips]).astype(np.uint8),
+        np.empty((count, HEIGHT, WIDTH, channels), np.uint8),
+        np.empty((count, CHANNELS, ROWS, COLUMNS), np.float16),
+        np.empty((count, MAPS.stop, ROWS, COLUMNS), np.uint8),
     )
 
 
 def real_frames(shape: Shape) -> Arrays:
     """The recorded frames training may read, with their past."""
-    parts = []
+    chosen = []
     for name, share in TRAINED_SHARE.items():
         frames, times = load_recording(CAPTURED / name)
         count = int(len(frames) * share)
-        pixels = stack_history(frames[:count], times[:count], shape.lags_ms)
-        parts.append((pixels, *recording_labels(name, times[:count])))
-    pixels, target, weight = map(np.concatenate, zip(*parts, strict=True))
-    return pixels, target, weight
+        chosen.append((name, frames[:count].copy(), times[:count]))
+    total = sum(len(times) for *_, times in chosen)
+    arrays, first = _room_for(total, 3 * len(shape.lags_ms)), 0
+    for name, frames, times in chosen:
+        place = slice(first, first + len(times))
+        first = place.stop
+        arrays[0][place] = stack_history(frames, times, shape.lags_ms)
+        # The labels of a whole recording at once would take gigabytes.
+        for start in range(0, len(times), LABELLED_TOGETHER):
+            part = slice(start, start + LABELLED_TOGETHER)
+            labels = recording_labels(name, times[part])
+            for array, values in zip(arrays[1:], labels, strict=True):
+                array[place][part] = values
+    return arrays
 
 
 def distract(pixels: np.ndarray, rng: np.random.Generator) -> None:
@@ -200,7 +230,7 @@ def train(output: Path, settings: Settings) -> bool:
             (TRAINING, settings.chunk, 1000 + number)
             for number in range(trainer.done, settings.chunks)
         )
-        chunks = in_order(pool, render_chunk, jobs, settings.workers + 2)
+        chunks = in_order(pool, render_chunk, jobs, settings.workers)
         pixels, target, weight = map(np.concatenate, zip(*held, strict=True))
         finished = run(
             trainer,

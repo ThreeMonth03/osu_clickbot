@@ -6,7 +6,9 @@ charts, some from the real charts that training may read.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from itertools import islice
 
 import numpy as np
 
@@ -183,15 +185,20 @@ def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
 
 def sample_clips(
     charts: list[Chart], count: int, rng: np.random.Generator
-) -> list[Clip]:
-    clips: list[Clip] = []
-    while len(clips) < count:
+) -> Iterator[Clip]:
+    """One after the other, since many of them together are large."""
+    return islice(_endless_clips(charts, rng), count)
+
+
+def _endless_clips(
+    charts: list[Chart], rng: np.random.Generator
+) -> Iterator[Clip]:
+    while True:
         if rng.random() < MENU_SHARE:
-            clips += [menu_clip(rng) for _ in range(MOMENTS_PER_CHART)]
+            for _ in range(MOMENTS_PER_CHART):
+                yield menu_clip(rng)
             continue
         style = sample_style(rng)
         timeline = Timeline(sample_chart(charts, style, rng))
-        clips += [
-            chart_clip(timeline, style, rng) for _ in range(MOMENTS_PER_CHART)
-        ]
-    return clips[:count]
+        for _ in range(MOMENTS_PER_CHART):
+            yield chart_clip(timeline, style, rng)
