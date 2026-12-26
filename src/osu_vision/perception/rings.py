@@ -16,7 +16,7 @@ from typing import Protocol
 import cv2
 import numpy as np
 
-from osu_vision.frame import RING_GROWTH
+from osu_vision.frame import ring_approach
 from osu_vision.perception.reading import Detection, unbiased
 
 ANGLES, RADII = 64, 83
@@ -56,6 +56,15 @@ def bin_at(radius):
 
 def radius_at(place):
     return place / (RADII - 1) * (FARTHEST - NEAREST) + NEAREST
+
+
+def faded_radius(approach):
+    """Where the network answers for a note with HD, which has no ring."""
+    return 1 + 2.84 * approach
+
+
+def faded_approach(radius):
+    return (radius - 1) / 2.84
 
 
 def unroll(pixels: np.ndarray, places, radii) -> np.ndarray:
@@ -175,13 +184,13 @@ class RingEye:
 def _ringed(odds: np.ndarray, size: float):
     """The approach rings at one place, as (approach, probability)."""
     for ring, chance in listed(odds):
-        yield (ring / size - 1) / RING_GROWTH, chance
+        yield ring_approach(ring / size), chance
 
 
 def _faded(odds: np.ndarray, bias: np.ndarray):
     """The notes with HD at one place, as (approach, probability)."""
     for ring, chance in listed(odds):
-        approach = (ring - 1) / RING_GROWTH
+        approach = faded_approach(ring)
         # Fainter notes had no label, so their readings stop at the limits.
         if FADED_SEEN[0] + 0.02 < approach < FADED_SEEN[1]:
             yield unbiased(approach, bias), chance

@@ -30,7 +30,9 @@ TAIL_EARLY_MS = 36.0  # Letting go this long before the end is fine.
 LIGHT_RADII = {0: 125.0, 100: 101.6, 200: 78.1}
 LIGHT_PER_MS = 0.0166  # Share of the way to the cursor the light covers.
 WINDOWS = (80, 6, GREAT), (140, 8, OK), (200, 10, MEH)  # At OD 0; per OD.
-TURNS_PER_SECOND = 2.5  # What a spinner asks for at medium difficulty.
+TURNS_PER_MINUTE = 90, 150, 225  # What a spinner asks for at OD 0, 5, 10.
+# The share of these turns from which on a spinner is worth this much.
+TURNED = (1.0, GREAT), (0.9, OK), (0.75, MEH)
 
 
 @dataclass
@@ -39,8 +41,19 @@ class _Hold:
 
     asked_ms: float = 0.0
     kept_ms: float = 0.0
-    turned: float = 0.0  # Radians.
     tail_kept: bool = False
+    turns: int = 0  # Whole ones, in either direction.
+    angle: float = 0.0  # Since the last whole turn, in turns.
+    farthest: float = 0.0  # The largest of these angles.
+
+    def turn(self, step: float) -> None:
+        """As in lazer: turning back does not count a second time."""
+        self.angle += step
+        self.farthest = max(self.farthest, abs(self.angle))
+        if abs(self.angle) >= 1:
+            self.turns += 1
+            self.angle -= np.sign(self.angle)
+            self.farthest = abs(self.angle)
 
 
 class Game:
@@ -75,7 +88,7 @@ class Game:
         self.health, self.combo = Health(chart), 0
         for index, obj in enumerate(chart.objects):
             if obj.kind == SPINNER:
-                self.results[index] = GREAT  # Judged by its turns instead.
+                self.results[index] = GREAT  # Until it ends; see `_spun`.
 
     def frame(self, now: float) -> np.ndarray:
         image = Painter(self.timeline, now, self.style, self.play).paint()
@@ -134,7 +147,9 @@ class Game:
             if obj.kind == SPINNER:
                 if now <= obj.end_ms:
                     return
-                result = GREAT if self._cleared(self._next) else MISS
+                result = self._spun(self._next)
+                self.results[self._next] = result
+                self.combo = self.combo + 1 if result else 0
                 self.health.judged(self._next, result, now)
             if waiting and now <= obj.start_ms + last_window:
                 return
@@ -185,7 +200,8 @@ class Game:
             hold = self.holds.setdefault(shown.index, _Hold())
             hold.asked_ms += elapsed
             if obj.kind == SPINNER:
-                hold.turned += self._turn(spot) if pressed else 0.0
+                step = self._turn(spot)
+                hold.turn(step if pressed else 0.0)
             elif pressed and self._on_ball(obj, now, spot):
                 hold.kept_ms += elapsed
                 holding = True
@@ -194,10 +210,19 @@ class Game:
                     self.health.tail_kept(now)
         self.play.holding = holding
 
-    def _cleared(self, index: int) -> bool:
+    def _spun(self, index: int) -> int:
+        """What a spinner is worth after it ended."""
+        obj, rate = self.chart.objects[index], self.chart.clock_rate
+        difficulty = self.chart.overall_difficulty
+        wanted = np.interp(difficulty, (0, 5, 10), TURNS_PER_MINUTE)
+        minutes = (obj.end_ms - obj.start_ms) / 60_000 * rate
+        asked = int(wanted * minutes + 1e-4)
+        if not asked:
+            return GREAT
         hold = self.holds.get(index, _Hold())
-        asked = hold.asked_ms / 1000 * TURNS_PER_SECOND * 2 * np.pi
-        return hold.turned >= asked
+        # A turn counts for more while the song runs faster.
+        share = (hold.turns + hold.farthest) * rate / asked
+        return next((worth for least, worth in TURNED if share >= least), MISS)
 
     def _on_ball(self, slider: HitObject, now: float, spot) -> bool:
         reach = self.chart.radius
@@ -208,19 +233,15 @@ class Game:
         angle = float(np.arctan2(*(spot - OSU_CENTRE)[::-1]))
         step = (angle - self._angle + np.pi) % (2 * np.pi) - np.pi
         self._angle = angle
-        return abs(step)
+        return step / (2 * np.pi)
 
     def report(self) -> dict:
         """Judge what was played so far."""
-        heads = [
-            i
-            for i in range(self._next)
-            if self.chart.objects[i].kind != SPINNER
-        ]
-        results = self.results[heads]
-        tails = [i for i in heads if self.chart.objects[i].kind == SLIDER]
+        judged = range(self._next)
+        results = self.results[judged]
+        tails = [i for i in judged if self.chart.objects[i].kind == SLIDER]
         kept = sum(self.holds.get(i, _Hold()).tail_kept for i in tails)
-        errors = self.errors[heads]
+        errors = self.errors[judged]
         errors = errors[np.isfinite(errors)]
         most = GREAT * len(results) + TAIL * len(tails)
         return {
@@ -245,7 +266,7 @@ class Game:
             if self.chart.objects[index].kind == SLIDER:
                 sliders.append(hold.kept_ms / max(1.0, hold.asked_ms))
             else:
-                spinners.append(self._cleared(index))
+                spinners.append(self._spun(index) == GREAT)
         return {
             "sliders": len(sliders),
             "slider_held": float(np.mean(sliders)) if sliders else None,

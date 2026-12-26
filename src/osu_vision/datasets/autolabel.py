@@ -24,7 +24,7 @@ from osu_vision.frame import (
     CENTRE_Y,
     HEIGHT,
     OSU_PX_PER_PX,
-    RING_GROWTH,
+    RING_LINE,
     WIDTH,
 )
 
@@ -132,7 +132,7 @@ def refine_with_approach(
     angles = np.linspace(0, 2 * np.pi, 180, endpoint=False)
     unit = np.stack([np.cos(angles), np.sin(angles)]).astype(np.float32)
     radius = chart.radius / 2
-    slope = RING_GROWTH * radius / chart.preempt_ms
+    slope = 3 * RING_LINE * radius / chart.preempt_ms
     remaining, measured = [], []
     objects = [o for o in chart.objects if o.kind != SPINNER]
     starts = np.array([o.start_ms for o in objects])
@@ -145,7 +145,7 @@ def refine_with_approach(
             x, y = to_pixels((obj.x, obj.y))
             radii = (
                 np.arange(-7, 7.1, 0.5).astype(np.float32)
-                + radius
+                + RING_LINE * radius
                 + slope * dt
             )
             values = cv2.remap(
@@ -166,7 +166,7 @@ def refine_with_approach(
     for _ in range(5):
         fit = np.polyfit(remaining[keep], measured[keep], 1)
         keep = np.abs(measured - np.polyval(fit, remaining)) < 2
-    return offset - (fit[1] - radius) / fit[0], int(keep.sum())
+    return offset - (fit[1] - RING_LINE * radius) / fit[0], int(keep.sum())
 
 
 def label_recording(times, chart: Chart, offset, hidden=False):

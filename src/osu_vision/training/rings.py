@@ -24,9 +24,9 @@ from osu_vision.frame import (
     HIDDEN,
     OFFSET_X,
     OFFSET_Y,
-    RING_GROWTH,
     SIZE,
     SIZE_UNIT_PX,
+    ring_radius,
 )
 from osu_vision.perception.detector import Shape
 from osu_vision.perception.ring_network import (
@@ -145,7 +145,7 @@ def answer(
     weight = np.ones((LINES, RADII), np.float32)
     weight[EDGE] = 0
     if faint:  # Then nothing is known about the approaches of faint notes.
-        first, last = (bin_at(1 + RING_GROWTH * a) for a in FADED_SEEN)
+        first, last = (bin_at(faded_radius(a)) for a in FADED_SEEN)
         weight[FADED, (first > _BINS) | (last < _BINS)] = 0
     for note in notes:
         away = np.hypot(note.x - place[0], note.y - place[1])
@@ -156,11 +156,10 @@ def answer(
         if away > elsewhere:
             continue
         size = note.radius / assumed
-        ring = 1 + RING_GROWTH * note.approach
         kind, spot, width = (
-            (FADED, bin_at(ring), FADED_WIDTH)
+            (FADED, bin_at(faded_radius(note.approach)), FADED_WIDTH)
             if note.hidden
-            else (RING, bin_at(size * ring), LINE_WIDTH)
+            else (RING, bin_at(size * ring_radius(note.approach)), LINE_WIDTH)
         )
         if away > here or note.approach > FAINT:
             weight[kind, np.abs(_BINS - spot) < 3 * width] = 0
@@ -241,7 +240,7 @@ def calibrate_faded(
         answers = read(pictures[part])[:, FADED]
         for odds, wanted in zip(answers, truth[part], strict=True):
             errors = [
-                (ring - 1) / RING_GROWTH - wanted for ring, _ in listed(odds)
+                faded_approach(ring) - wanted for ring, _ in listed(odds)
             ]
             nearest = min(errors, key=abs, default=np.inf)
             if abs(nearest) < SAME_NOTE:

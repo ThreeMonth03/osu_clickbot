@@ -31,9 +31,20 @@ ARM_PX = 16.0
 ARMS = slice(WAY_DOUBT + 1, WAY_DOUBT + 5)
 CHANNELS = ARMS.stop
 
-# An approach ring appears this many radii outside its note, plus one.
-RING_GROWTH = 2.84
+# An approach ring is a picture that shrinks from four times the size of its
+# note to its size, and the line in it lies a little inside its edge. Measured
+# on full screen recordings at AR9 to AR11: 0.947 to 0.951.
+RING_LINE = 0.95
 
 # Older frames a detector with memory sees next to the newest one. Rings shrink
 # visibly within the longest lag at AR0, and are still nearby at AR11.
 HISTORY_LAGS_MS = (0.0, 33.0, 83.0)
+
+
+def ring_radius(approach):
+    """Where the line of an approach ring is, in radii of its note."""
+    return RING_LINE * (1 + 3 * approach)
+
+
+def ring_approach(radius):
+    return (radius / RING_LINE - 1) / 3

@@ -17,15 +17,15 @@ from osu_vision.datasets import drawing, effects
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.labels import Labels, WayAhead
 from osu_vision.datasets.style import OSU_CENTRE, Style
-from osu_vision.frame import RING_GROWTH, WAY_PX
+from osu_vision.frame import WAY_PX, ring_radius
 
 VISIBLE_ALPHA = 0.35
-# Measured on lab recordings at AR4/CS3 and AR10/CS4: the hit circle outline
-# sits at 0.858 radius, approach circles at 1 + 2.84 * remaining / preempt.
+# Measured on lab recordings: where the hit circle outline sits, in radii.
 OUTLINE_RATIO = 0.858
 AFTER_MS = effects.LIGHT_MS / 0.75  # With HT things stay longer.
 THINNEST_PX = 0.8
 ARROW_SIZE = 0.28  # In radii.
+SPINNER_RING = 114.0  # osu! pixels, for a picture of normal size.
 
 
 @dataclass(frozen=True)
@@ -195,10 +195,31 @@ class Painter:
     def _spinner(self, obj):
         if not obj.start_ms <= self.now <= obj.end_ms:
             return
-        centre = self.style.to_pixels(OSU_CENTRE)
+        style, skin = self.style, self.skin
+        centre = style.to_pixels(OSU_CENTRE)
+        if skin.disc:
+            self._disc(centre)
+        size = skin.spinner_dot * style.scale
+        drawing.ring(self.image, centre, size, (110,) * 3, -1, 0.9)
+        drawing.ring(self.image, centre, size, (230,) * 3, 1.2, 0.9)
+        if style.hidden:  # HD hides the ring that tells how long it takes.
+            return
         left = (obj.end_ms - self.now) / max(1, obj.end_ms - obj.start_ms)
-        drawing.ring(self.image, centre, 12 + 75 * left, (220,) * 3, 2, 0.9)
-        drawing.ring(self.image, centre, 8, (230,) * 3, -1, 0.9)
+        # As in the game, from 1.86 to 0.1 times the size of the picture.
+        size = SPINNER_RING * (0.1 + 1.76 * left) * style.scale
+        thick = max(THINNEST_PX, 2.2 * (0.3 + left))
+        drawing.ring(self.image, centre, size, (225,) * 3, thick, 0.9)
+
+    def _disc(self, centre):
+        """What many skins show below the ring, turning all the time."""
+        size = self.skin.disc * self.style.scale
+        shade = (self.skin.disc_shade,) * 3
+        drawing.ring(self.image, centre, size, shade, -1, 0.6)
+        turn = 2 * np.pi * self.now / 400
+        for angle in turn + np.linspace(0, 2 * np.pi, 3, endpoint=False):
+            way = np.array([np.cos(angle), np.sin(angle)])
+            spot = centre + 0.7 * size * way
+            drawing.ring(self.image, spot, size * 0.12, (200,) * 3, -1, 0.5)
 
     def _slider(self, shown, alpha):
         pixels = _visible_path(shown.obj, self.now, self.style)
@@ -299,7 +320,7 @@ class Painter:
                 continue
             if self._hides(shown):
                 continue
-            size = style.radius * (1 + RING_GROWTH * remaining / preempt)
+            size = style.radius * ring_radius(remaining / preempt)
             fade = (preempt - remaining) / min(2 * style.fade_in, preempt)
             centre = style.to_pixels((obj.x, obj.y))
             alpha = 0.9 * float(np.clip(fade, 0, 1))
