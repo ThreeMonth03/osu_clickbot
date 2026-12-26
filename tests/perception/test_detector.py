@@ -7,9 +7,12 @@ from osu_vision.datasets.labels import COLUMNS, ROWS
 from osu_vision.datasets.scene import Play, Timeline, label_moment
 from osu_vision.datasets.style import lab_style
 from osu_vision.frame import (
+    BODY,
     CHANNELS,
     HEAD,
     HEIGHT,
+    MAPS,
+    PEAKS,
     WIDTH,
 )
 from osu_vision.perception.detector import (
@@ -32,7 +35,8 @@ def labels_of(objects, now, gone_ms=None):
 
 def decoded(labels):
     output = labels.target.copy()
-    output[:3] = np.where(labels.target[:3] == 1, 6.0, -6.0)
+    output[PEAKS] = np.where(labels.target[PEAKS] == 1, 6.0, -6.0)
+    output[BODY] = np.where(labels.target[BODY] == 1, 6.0, -6.0)
     return decode(output)
 
 
@@ -49,6 +53,32 @@ def test_labels_decode_back_to_object_positions_and_progress():
     )
     assert np.isclose(heads[0].approach, 0.5)
     assert np.allclose((balls[0].x, balls[0].y), to_pixels((325, 300)), atol=2)
+
+
+def test_the_way_of_a_slider_is_read_from_its_head_and_its_ball():
+    path = np.linspace([100, 200], [200, 200], 26).astype(np.float32)
+    objects = [
+        HitObject(SLIDER, 100, 200, 1100, 1500, path=path, slides=2),
+        HitObject(CIRCLE, 400, 200, 1300, 1300),
+    ]
+    (first, other), _, _ = decoded(labels_of(objects, 1000))
+    assert other.way is None
+    # The path is 50 frame pixels long.
+    assert first.way.whole and first.way.turns > 0
+    assert abs(first.way.steps[-1] - 50) < 1
+    _, (ball,), _ = decoded(labels_of(objects, 1400))  # Half the way back.
+    assert ball.way.whole and ball.way.turns < 0
+    assert abs(ball.way.steps[-1] + 25) < 1.5
+
+
+def test_without_a_body_the_guess_of_the_network_counts():
+    path = np.linspace([100, 200], [160, 200], 26).astype(np.float32)
+    slider = HitObject(SLIDER, 100, 200, 1100, 1500, path=path)
+    labels = labels_of([slider], 1000)
+    labels.target[BODY] = 0
+    (head,), _, _ = decoded(labels)
+    assert not head.way.whole
+    assert abs(head.way.steps[-1] - 30) < 0.1
 
 
 def test_every_note_of_a_stack_is_labelled_at_its_place():
@@ -74,6 +104,20 @@ def test_stacked_notes_count_more_than_lone_ones():
     assert sorted(labels.weight[HEAD][peaks]) == [1, 4, 4]
 
 
+def test_the_notes_of_a_tight_stream_have_peaks_of_their_own():
+    """Wide peaks ran together, and the network took three notes for two."""
+    objects = [
+        HitObject(CIRCLE, 200 + 10 * i, 200, 1100 + 60 * i, 1100 + 60 * i)
+        for i in range(5)
+    ]
+    heat = labels_of(objects, 1000).target[HEAD]
+    row = heat[np.argmax(heat.max(1))]
+    first, last = np.flatnonzero(row == 1)[[0, -1]]
+    inside = row[first : last + 1]
+    assert (inside == 1).sum() == 5
+    assert inside[inside < 1].max() < 0.75
+
+
 def test_notes_in_exactly_one_place_are_told_apart():
     objects = [HitObject(CIRCLE, 200, 200, t, t) for t in (1100, 1400)]
     heads, _, _ = decoded(labels_of(objects, 1000))
@@ -90,7 +134,10 @@ def test_a_note_that_was_not_hit_stays_a_target_at_zero():
 
 def test_loss_ignores_masked_cells():
     shape = (1, CHANNELS, ROWS, COLUMNS)
-    target, weight = torch.zeros(shape), torch.ones(1, 3, ROWS, COLUMNS)
+    target, weight = (
+        torch.zeros(shape),
+        torch.ones(1, MAPS.stop, ROWS, COLUMNS),
+    )
     output = torch.full(shape, -8.0)
     output[0, HEAD, 10, 10] = 5.0
     penalised = detector_loss(output, target, weight)

@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from osu_vision.datasets.labels import COLUMNS, ROWS
-from osu_vision.frame import CHANNELS, HEAD, HEIGHT, WIDTH
+from osu_vision.frame import CHANNELS, HEAD, HEIGHT, MAPS, WIDTH
 from osu_vision.perception.detector import Shape
 from osu_vision.training import checkpoint
 from osu_vision.training.detector import Settings, Trainer, batches_of
@@ -22,7 +22,7 @@ def arrays(seed, count=8):
     return (
         rng.integers(0, 256, (count, HEIGHT, WIDTH, 9), np.uint8),
         target,
-        np.ones((count, 3, ROWS, COLUMNS), np.uint8),
+        np.ones((count, MAPS.stop, ROWS, COLUMNS), np.uint8),
     )
 
 

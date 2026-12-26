@@ -349,3 +349,66 @@ def test_the_next_hidden_note_does_not_take_over_the_one_before_it():
     times = [now for now, x in presses if x < 100]
     assert len(times) == len(pairs)
     assert np.abs(np.subtract(times, [hit for hit, _ in pairs])).max() < 20
+
+
+def test_a_note_that_was_found_late_is_still_pressed():
+    """Its circle has closed after two readings; then it only stands there."""
+    tracker, pressed = HitTracker(), []
+    for now in np.arange(0, 1000, 8.0):  # Others tell the approach rate.
+        heads = [Detection(200, 90, 0.9, max(0.0, 700 - now) / 450)]
+        for track in tracker.update(now, heads if 300 < now < 700 else []):
+            if track.due_ms <= now:
+                track.done_ms = now
+        if now > 984 - 8:
+            break
+    for now, approach in ((1000, 0.05), (1020, 0.01), (1040, 0.0), (1062, 0)):
+        ready = tracker.update(now, [Detection(80, 80, 0.9, approach)])
+        pressed += [now for track in ready if track.x == 80]
+    assert pressed and pressed[0] <= 1040
+
+
+def test_the_edge_of_a_new_note_is_not_taken_for_its_ring():
+    tracker, pressed = HitTracker(), []
+    for now in np.arange(0, 700, 20.0):  # Others tell the approach rate.
+        heads = [Detection(200, 90, 0.9, max(0.0, 700 - now) / 450)]
+        for track in tracker.update(now, heads if now > 300 else []):
+            track.done_ms = now if track.due_ms <= now else None
+    for now in np.arange(1000, 1080, 20.0):
+        heads = [Detection(80, 80, 0.9, near) for near in (-0.03, 0.9)]
+        heads[1] = Detection(80, 80, 0.9, (1400 - now) / 450)
+        pressed += [
+            now for track in tracker.update(now, heads) if track.due_ms < 1100
+        ]
+    assert pressed == []
+
+
+def test_one_note_with_two_tracks_is_pressed_once():
+    tracker, presses = HitTracker(), []
+    for now in np.arange(400, 960, 20.0):
+        heads = [Detection(80, 80, 0.9, max(0.0, 900 - now) / 450)]
+        if now > 800:  # Read a little beside its place for the last time.
+            heads = [Detection(80, 86.5, 0.9, max(0.0, 902 - now) / 450)]
+        for track in tracker.update(now, heads if now < 905 else []):
+            if track.due_ms <= now + 20:
+                track.done_ms = max(now, track.due_ms)
+                presses.append(now)
+    assert len(presses) == 1
+
+
+def test_two_notes_left_standing_in_a_row_are_noticed_early():
+    """In a stream there is no time to wait longer after each press."""
+    tracker, seen_again = HitTracker(), []
+    dues = [900, 966, 1032]
+    for now in np.arange(500, 1100, 11.0):
+        heads = [
+            Detection(80 + 9 * n, 80, 0.9, max(0.0, due - now) / 450)
+            for n, due in enumerate(dues)
+            if due - 420 < now < due + 66  # Each is hit by the press after.
+        ]
+        for track in tracker.update(now, heads):
+            if track.attempts > 1:
+                seen_again.append((now, track.due_ms))
+            elif track.due_ms <= now:
+                track.done_ms = now
+    late = [now - due for now, due in seen_again if due > 950]
+    assert late and min(late) < Tracking().leaving_ms

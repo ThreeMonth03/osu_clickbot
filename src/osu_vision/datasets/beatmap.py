@@ -30,19 +30,52 @@ class HitObject:
     path: np.ndarray | None = field(default=None, repr=False)
     slides: int = 1
 
-    def position_at(self, time_ms: float) -> np.ndarray:
-        """Slider ball position, or the fixed position of other objects."""
-        if self.path is None or self.end_ms <= self.start_ms:
-            return np.array([self.x, self.y], np.float32)
+    def _slide_at(self, time_ms: float) -> tuple[int, float]:
+        """The number of the slide, and the ball's share of the path."""
         progress = np.clip(
             (time_ms - self.start_ms) / (self.end_ms - self.start_ms), 0, 1
         )
         span = progress * self.slides
         index = min(int(span), self.slides - 1)
         local = span - index
-        if index % 2:
-            local = 1 - local
-        return self.path[int(round(local * (len(self.path) - 1)))]
+        return index, 1 - local if index % 2 else local
+
+    def position_at(self, time_ms: float) -> np.ndarray:
+        """Slider ball position, or the fixed position of other objects."""
+        if self.path is None or self.end_ms <= self.start_ms:
+            return np.array([self.x, self.y], np.float32)
+        _, share = self._slide_at(time_ms)
+        return self.path[int(round(share * (len(self.path) - 1)))]
+
+    def arrows_at(self, time_ms: float) -> list[int]:
+        """The ends that show a reverse arrow, 0 for the head and -1.
+
+        As in osu!lazer: the one for the first turn comes with the slider,
+        and each other one when the ball leaves for the end before.
+        """
+        span = (self.end_ms - self.start_ms) / self.slides
+        ends = set()
+        for turn in range(1, self.slides):
+            left = self.start_ms + turn * span - time_ms
+            if left >= 0 and (turn == 1 or left <= 2 * span):
+                ends.add(-1 if turn % 2 else 0)
+        return sorted(ends)
+
+    def way_from(self, time_ms: float, distances) -> tuple[np.ndarray, bool]:
+        """Where the ball gets after these distances, but not past a turn.
+
+        Also whether there is a turn at the end of this slide.
+        """
+        if self.path is None or self.end_ms <= self.start_ms:
+            return np.tile([self.x, self.y], (len(distances), 1)), False
+        index, share = self._slide_at(time_ms)
+        path = self.path[::-1] if index % 2 else self.path
+        steps = np.hypot(*np.diff(path, axis=0).T)
+        passed = np.append(0.0, np.cumsum(steps))
+        share = 1 - share if index % 2 else share
+        reached = share * passed[-1] + np.asarray(distances)
+        points = [np.interp(reached, passed, axis) for axis in path.T]
+        return np.column_stack(points), index < self.slides - 1
 
 
 def approach_rate_for(preempt_ms: float) -> float:

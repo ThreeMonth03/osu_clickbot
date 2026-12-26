@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from osu_vision.perception.reading import Detection
+from osu_vision.perception.reading import Detection, Way, agreed
 
 UNKNOWN_PREEMPT_MS = 700.0  # Until the first notes show the real one.
 # Per ms: AR0 with HT is 1/2400, AR11 is 1/300.
@@ -51,12 +51,18 @@ class Tracking:
     same_ms: float = 20.0  # No map asks for two presses this close together.
     crowd_px: float = 12.0  # Notes this close are easily mixed up.
     leaving_ms: float = 40.0  # A pressed note may stay in view this long.
+    # Of 5,000 notes that were hit, 0.1 % were still seen this late. Once two
+    # in a row are, the presses of a stream hit the wrong notes.
+    standing_ms: float = 20.0
+    standing_px: float = 3.0
+    in_a_row_ms: float = 200.0
     attempts: int = 3  # How often one note may be pressed.
     again_ms: float = 40.0  # The next press on the same spot comes later.
     gone_ms: float = 40.0  # Unseen for this long: hit already, or a mistake.
     overdue_ms: float = 60.0  # An unseen note is given up this late.
     stale_ms: float = 120.0  # Until then it may still be found again.
     confirm: int = 3  # Readings before a note is believed.
+    still_closing: float = 0.035  # The approach of a ring that surely moves.
     presence: float = 0.4  # Share of recent frames that must show it.
     fades_below: float = 0.65  # With HD, notes start to vanish at 0.6.
     watched: float = 0.1  # So much of their approach must have been seen.
@@ -94,10 +100,13 @@ class Track:
     samples: list[tuple[float, float, float]] = field(default_factory=list)
     slider_votes: float = 0.0
     hidden_votes: float = 0.0
+    way: Way | None = None  # Of a slider.
+    whole_ways: deque[Way] = field(default_factory=lambda: deque(maxlen=9))
     hit_ms: float | None = None
     error_ms: float = np.inf  # Expected error of the hit time.
     nudge_ms: float = 0.0  # Correction from the beat of the music.
     done_ms: float | None = None  # When it was pressed or given up.
+    stood_ms: float = -np.inf  # When it was still seen after that.
     attempts: int = 1
     sightings: deque[bool] = field(default_factory=lambda: deque(maxlen=12))
 
@@ -113,6 +122,15 @@ class Track:
     @property
     def is_slider(self) -> bool:
         return self.slider_votes > 0
+
+    def add_way(self, way: Way) -> None:
+        """A slider grows, and others may hide it: the latest ones count."""
+        if not way.whole:
+            if not self.whole_ways:
+                self.way = way
+            return
+        self.whole_ways.append(way)
+        self.way = agreed(self.whole_ways)
 
     @property
     def due_ms(self) -> float:
@@ -219,13 +237,28 @@ class HitTracker:
             return
         if track.hidden_votes > 0:  # It vanished long ago; this is an effect.
             return
-        overdue = now_ms - track.done_ms > limits.leaving_ms
+        since = now_ms - max(track.done_ms, track.due_ms)
+        if since <= limits.standing_ms:
+            return
+        track.stood_ms = now_ms
+        in_a_row = any(
+            other is not track and now_ms - other.stood_ms < limits.in_a_row_ms
+            for other in self.tracks
+        )
+        overdue = since > limits.leaving_ms or in_a_row
         if overdue and track.attempts < limits.attempts:
             track.done_ms = None
             track.attempts += 1
 
     def _believed(self, track: Track) -> bool:
-        enough = len(track.samples) >= self.tracking.confirm
+        # Once its circle has closed there is nothing more to read, but a note
+        # that was found late still has to be hit.
+        read = len(track.samples)
+        # The edge of a note that just appears can look like a closed ring.
+        closing = track.samples[0][1] > self.tracking.still_closing
+        if read > 1 and closing and track.hidden_votes <= 0:
+            read = max(read, sum(track.sightings))
+        enough = read >= self.tracking.confirm
         steady = track.presence >= self.tracking.presence
         # Rings tell notes apart well enough, and notes that cover each other
         # may look larger than they are.
@@ -251,14 +284,20 @@ class HitTracker:
 
     def _already_hit(self, track: Track) -> bool:
         """Whether this is a second track of a note that was just pressed."""
-        return any(
-            other.done_ms is not None
-            and np.hypot(track.x - other.x, track.y - other.y)
-            < self.tracking.match_px
-            and track.due_ms - other.done_ms < self.tracking.again_ms
-            and track.last_seen_ms - other.done_ms < self.tracking.leaving_ms
-            for other in self.tracks
-        )
+        limits = self.tracking
+        for other in self.tracks:
+            if other.done_ms is None:
+                continue
+            gap = float(np.hypot(track.x - other.x, track.y - other.y))
+            since = track.last_seen_ms - other.done_ms
+            apart = track.due_ms - other.done_ms
+            same = gap < limits.match_px and apart < limits.again_ms
+            if same and since < limits.leaving_ms:
+                return True
+            twins = abs(track.due_ms - other.due_ms) < limits.same_ms
+            if twins and gap < limits.crowd_px and since < limits.standing_ms:
+                return True
+        return False
 
     def _pair(self, now_ms, heads) -> list[tuple[Track, Detection]]:
         """Match heads to tracks, closest pairs first; open new tracks."""
@@ -286,7 +325,10 @@ class HitTracker:
         distance = float(np.hypot(track.x - head.x, track.y - head.y))
         leaving = track.done_ms is not None
         gone = leaving and now_ms - track.done_ms > 2 * limits.leaving_ms
+        over_ms = max(track.done_ms or 0.0, track.due_ms)
+        stands = leaving and now_ms - over_ms > limits.standing_ms
         reach = limits.leaving_px if leaving else limits.match_px
+        reach = limits.standing_px if stands else reach
         if distance >= reach or gone:
             return np.inf
         # Until the rate is known, the approach may not jump instead.
@@ -337,6 +379,8 @@ class HitTracker:
         track.radius += (head.radius - track.radius) * blend
         track.slider_votes += 1 if head.is_slider else -1
         track.hidden_votes += 1 if head.hidden else -1
+        if head.way:
+            track.add_way(head.way)
         overdue = track.hit_ms is not None and now_ms > track.hit_ms
         if not overdue:  # Later readings say nothing.
             track.samples.append((now_ms, head.approach, head.doubt))

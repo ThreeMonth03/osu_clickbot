@@ -76,7 +76,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 
 ### 訓練
 
-第一次要先下載真實譜面（約 270 張的文字檔，不含歌曲）：
+第一次要先下載真實譜面（約 1,500 張的文字檔，不含歌曲）：
 
 ```bash
 .venv/bin/python scripts/osu_lab.py charts

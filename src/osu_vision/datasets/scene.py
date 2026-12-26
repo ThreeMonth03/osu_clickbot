@@ -15,9 +15,9 @@ import numpy as np
 
 from osu_vision.datasets import drawing, effects
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
-from osu_vision.datasets.labels import Labels
+from osu_vision.datasets.labels import Labels, WayAhead
 from osu_vision.datasets.style import OSU_CENTRE, Style
-from osu_vision.frame import RING_GROWTH
+from osu_vision.frame import RING_GROWTH, WAY_PX
 
 VISIBLE_ALPHA = 0.35
 # Measured on lab recordings at AR4/CS3 and AR10/CS4: the hit circle outline
@@ -25,6 +25,7 @@ VISIBLE_ALPHA = 0.35
 OUTLINE_RATIO = 0.858
 AFTER_MS = effects.LIGHT_MS / 0.75  # With HT things stay longer.
 THINNEST_PX = 0.8
+ARROW_SIZE = 0.28  # In radii.
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,28 @@ class Play:
     def shows(self, index: int) -> bool:
         """Whether a note keeps its approach circle even with HD."""
         return self.first_visible and index == 0
+
+
+def _body_alpha(slider: HitObject, now, style: Style, hides: bool) -> float:
+    left = slider.start_ms - now
+    if not hides:
+        return style.alpha_of(max(0.0, left), False)
+    return style.hidden_body_alpha(left, slider.end_ms - slider.start_ms)
+
+
+def _visible_path(slider: HitObject, now, style: Style) -> np.ndarray:
+    """Frame positions along the part that has grown in and is not gone."""
+    path = slider.path
+    if path is None:
+        return np.empty((0, 2))
+    first, last = effects.snaked(slider, now, style.preempt)
+    end = len(path) - 1
+    return style.to_pixels(path[round(first * end) : round(last * end) + 1])
+
+
+def _visible_arrows(slider: HitObject, now, style: Style) -> list[int]:
+    grown = effects.snaked(slider, now, style.preempt)[1] == 1
+    return slider.arrows_at(now) if grown else []
 
 
 class Painter:
@@ -160,19 +183,14 @@ class Painter:
             if obj.kind == SPINNER:
                 self._spinner(obj)
                 continue
-            left, hides = max(0, obj.start_ms - self.now), self._hides(shown)
-            alpha = self.style.alpha_of(left, hides)
+            style, hides = self.style, self._hides(shown)
+            alpha = style.alpha_of(max(0, obj.start_ms - self.now), hides)
             if obj.kind == SLIDER and self.now <= obj.end_ms:
-                self._slider(shown, self._body_alpha(obj) if hides else alpha)
+                self._slider(shown, _body_alpha(obj, self.now, style, hides))
             if alpha > 0 and not self._gone(shown):
                 self._head(shown, alpha)
             if obj.kind == SLIDER and obj.start_ms < self.now:
                 self._ball(shown)
-
-    def _body_alpha(self, slider) -> float:
-        left = slider.start_ms - self.now
-        duration = slider.end_ms - slider.start_ms
-        return self.style.hidden_body_alpha(left, duration)
 
     def _spinner(self, obj):
         if not obj.start_ms <= self.now <= obj.end_ms:
@@ -183,16 +201,15 @@ class Painter:
         drawing.ring(self.image, centre, 8, (230,) * 3, -1, 0.9)
 
     def _slider(self, shown, alpha):
-        whole = self.style.to_pixels(shown.obj.path)
-        first, last = effects.snaked(shown.obj, self.now, self.style.preempt)
-        end = len(whole) - 1
-        pixels = whole[round(first * end) : round(last * end) + 1]
+        pixels = _visible_path(shown.obj, self.now, self.style)
         self._body(shown, pixels, alpha)
+        if len(pixels) < 2:
+            return
         third = len(pixels) // 3
         for spot in pixels[third :: max(3, third)][:2]:
             drawing.ring(self.image, spot, 1.6, (230,) * 3, -1, alpha)
-        if shown.obj.slides > 1 and last == 1 and len(pixels) > 1:
-            self._reverse_arrow(pixels, alpha)
+        for end in _visible_arrows(shown.obj, self.now, self.style):
+            self._reverse_arrow(pixels if end else pixels[::-1], alpha)
 
     def _body(self, shown, pixels, alpha):
         """A border around a dark body that is lighter along its middle."""
@@ -217,14 +234,14 @@ class Painter:
         drawing.blend(self.image, draw, alpha)
 
     def _reverse_arrow(self, pixels, alpha):
-        tip = pixels[-1]
+        tip, size = pixels[-1], ARROW_SIZE * self.style.radius
         back = pixels[-2] - tip
-        back = back / (np.linalg.norm(back) + 1e-6)
+        back = back / (np.linalg.norm(back) + 1e-6) * size
         side = np.array([-back[1], back[0]])
         corners = [
-            tip + back * 5,
-            tip - back * 4 + side * 5,
-            tip - back * 4 - side * 5,
+            tip + back,
+            tip - back * 0.8 + side,
+            tip - back * 0.8 - side,
         ]
         arrow = drawing.fixed_line(np.stack(corners))
 
@@ -299,6 +316,7 @@ def label_moment(
     play = play or Play(timeline)
     labels = Labels(style.radius)
     heads = []
+    _label_bodies(labels, timeline.near(now, style.preempt), now, style, play)
     for shown in timeline.near(now, style.preempt):
         obj = shown.obj
         if obj.kind == SPINNER:
@@ -308,9 +326,35 @@ def label_moment(
         if now <= play.gone_ms[shown.index]:
             heads.append((obj, style.hidden and not play.shows(shown.index)))
         if obj.kind == SLIDER and obj.start_ms < now < obj.end_ms:
-            labels.ball(style.to_pixels(obj.position_at(now)))
+            spot = style.to_pixels(obj.position_at(now))
+            labels.ball(spot, _way_ahead(obj, now, style))
     _label_heads(labels, heads, now, style)
     return labels
+
+
+def _way_ahead(slider: HitObject, now, style: Style) -> WayAhead:
+    distances = np.array((0.0, *WAY_PX)) / style.scale
+    points, turns = slider.way_from(now, distances)
+    pixels = np.array([style.to_pixels(point) for point in points])
+    return WayAhead(pixels[1:] - pixels[0], turns)
+
+
+def _label_bodies(labels: Labels, near, now, style: Style, play) -> None:
+    for shown in reversed(near):
+        slider = shown.obj
+        if slider.kind != SLIDER or now > slider.end_ms:
+            continue
+        hides = style.hidden and not play.shows(shown.index)
+        alpha = _body_alpha(slider, now, style, hides)
+        if alpha <= 0:
+            continue
+        clear = alpha >= VISIBLE_ALPHA
+        path = _visible_path(slider, now, style)
+        if len(path) < 2:
+            continue
+        labels.body(path, clear)
+        for end in _visible_arrows(slider, now, style):
+            labels.arrow(path[end], clear)
 
 
 def _label_heads(labels: Labels, heads, now, style: Style) -> None:
@@ -322,8 +366,11 @@ def _label_heads(labels: Labels, heads, now, style: Style) -> None:
         point = style.to_pixels((obj.x, obj.y))
         if alpha >= VISIBLE_ALPHA:
             approach = remaining / style.preempt
-            clear.append((point, approach, obj.kind == SLIDER, hidden))
+            slides = obj.kind == SLIDER
+            way = _way_ahead(obj, obj.start_ms, style) if slides else None
+            clear.append((point, approach, way, hidden))
         elif alpha > 0:
             labels.ignore_head(point)
     for head in clear:
         labels.head(*head)
+    labels.draw_heads()
