@@ -35,21 +35,23 @@ def main(arguments: list[str]) -> None:
         type=Path,
         help="Improve this model instead of starting from nothing",
     )
+    parser.add_argument(
+        "--learning-rate",
+        type=float,
+        help="Less than usual for a small correction of a trained model",
+    )
     args = parser.parse_args(arguments)
     if args.output.exists():
         parser.error("Output exists; name a new model")
     if args.start_from and not args.start_from.is_file():
         parser.error("There is no such model to start from")
+    # A trained network only needs small corrections.
+    usual = default.learning_rate / (2 if args.start_from else 1)
     settings = Settings(
         chunks=args.chunks,
         workers=args.workers,
         shape=Shape(history=not args.single_frame),
         start_from=str(args.start_from or ""),
-        # A trained network only needs small corrections.
-        learning_rate=(
-            default.learning_rate / 2
-            if args.start_from
-            else default.learning_rate
-        ),
+        learning_rate=args.learning_rate or usual,
     )
     train(args.output, settings)
