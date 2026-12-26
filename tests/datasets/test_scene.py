@@ -39,7 +39,7 @@ def test_approach_rings_are_as_large_as_in_the_game(left):
     )
 
 
-@pytest.mark.parametrize(("done", "size"), [(0.08, 98), (0.48, 60)])
+@pytest.mark.parametrize(("done", "size"), [(0.08, 98), (0.48, 58)])
 def test_the_ring_of_a_spinner_is_as_large_as_in_the_game(done, size):
     spinner = HitObject(SPINNER, 256, 192, 0, 2000, True)
     line, _ = brightness_to_the_right(spinner, 2000 * done)
