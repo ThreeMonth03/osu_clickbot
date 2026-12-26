@@ -39,7 +39,7 @@ def parse(arguments: list[str]) -> argparse.Namespace:
         help="Answer with commands for the Windows half to carry out",
     )
     parser.add_argument("--flashlight", action="store_true")
-    parser.add_argument("--lead-ms", type=float, default=0.0)
+    parser.add_argument("--lead-ms", type=float)
     parser.add_argument("--record", help="New directory for raw frames")
     parser.add_argument(
         "--context",
@@ -62,10 +62,12 @@ def load(args) -> Policy:
 
         from osu_vision.perception.ring_network import load_eyes
         from osu_vision.play.brain import Brain, Setup
+        from osu_vision.play.remembered import Delay
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
         eyes = load_eyes(args.detector, args.rings, device)
-        return Brain(eyes, Setup(args.flashlight, args.lead_ms), device)
+        setup = Setup.with_lead(args.lead_ms, args.flashlight, Delay())
+        return Brain(eyes, setup, device)
     if args.detector:
         from osu_vision.transport.planner import Planner
 

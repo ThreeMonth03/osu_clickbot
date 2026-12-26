@@ -25,8 +25,7 @@ def main(arguments: list[str]) -> None:
     parser.add_argument(
         "--lead-ms",
         type=float,
-        default=0.0,
-        help="Press this early to make up for a fixed delay",
+        help="Always press this early; without it, it finds out by itself",
     )
     parser.add_argument(
         "--sound",
@@ -35,7 +34,9 @@ def main(arguments: list[str]) -> None:
     )
     args = live.parse(parser, arguments)
     thinking = ["--detector", args.detector, "--rings", args.rings]
-    thinking += ["--play", "--lead-ms", str(args.lead_ms)]
+    thinking.append("--play")
+    if args.lead_ms is not None:
+        thinking += ["--lead-ms", str(args.lead_ms)]
     if args.flashlight:
         thinking.append("--flashlight")
     seeing = ["--play", *(["--sound"] if args.sound else [])]
