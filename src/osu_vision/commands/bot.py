@@ -9,7 +9,10 @@ that. Close this window to quit.
 from __future__ import annotations
 
 import argparse
+import gc
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -81,10 +84,25 @@ def check(eyes: Eyes, setup: Setup) -> str:
     )
 
 
+@contextmanager
+def without_tidying() -> Iterator[None]:
+    """Python stops everything to look for unused objects; not while playing.
+
+    In real plays such a pause took up to 0.3 s and cost the combo.
+    """
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
 def play_once(brain: Brain, args) -> Measurements:
     target = find_target()
     target.wait_for_foreground(0)
     with (
+        without_tidying(),
         on_stage(target, brain, stop_keys=(ESCAPE, F7)) as session,
         filming(target, args.fps) as reader,
     ):

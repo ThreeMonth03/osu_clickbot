@@ -29,6 +29,24 @@ def test_cross_monitor_window_is_rejected():
         relative_region((1600, 50, 2400, 850), screens)
 
 
+def test_a_maximised_window_may_reach_over_the_edges():
+    screens = [
+        Display(0, 0, "main", (0, 0, 1920, 1080)),
+        Display(0, 1, "right", (1920, -1071, 4480, 369)),
+    ]
+    region = playfield_region((-8, -8, 1928, 1088))
+    display, _ = relative_region(region, screens)
+    assert display.name == "main"
+
+
+@pytest.mark.parametrize("size", [(2560, 1440), (3840, 2160), (3440, 1440)])
+def test_every_full_screen_is_cut_to_the_same_shape(size):
+    left, top, right, bottom = playfield_region((0, 0, *size))
+    assert left >= 0 and top >= 0
+    assert right <= size[0] and bottom <= size[1]
+    assert (right - left) / (bottom - top) == pytest.approx(9 / 7, abs=2e-3)
+
+
 def test_the_crop_shows_the_playfield_and_its_margin():
     assert playfield_region((0, 0, 1920, 1080)) == (312, 54, 1608, 1062)
     # Even the narrowest window shows the whole crop.

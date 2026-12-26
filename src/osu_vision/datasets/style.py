@@ -16,9 +16,9 @@ from osu_vision.frame import CENTRE_X, CENTRE_Y, HEIGHT, WIDTH
 # with a margin.
 PREEMPT_RANGE_MS, RADIUS_RANGE = (270.0, 2450.0), (8.8, 56.0)
 HIDDEN_SHARE = 0.4  # The hardest mod to read.
-# With HD a note fades in for 40% of its time, then out for 30%. By the
-# formula it is gone 30% before the hit; on recordings it was 28%.
-HIDDEN_IN, HIDDEN_OUT, HIDDEN_GONE = 0.4, 0.3, 0.28
+# With HD a note fades in for 40% of its time, then out for 30%, so it is gone
+# 30% before the hit. Recordings show the same.
+HIDDEN_IN, HIDDEN_OUT, HIDDEN_GONE = 0.4, 0.3, 0.3
 OSU_CENTRE = np.array([256, 192])
 
 
@@ -42,6 +42,10 @@ class Skin:
     lights: bool = True  # Coloured rings that hits leave behind.
     follow_circle: float = 1.7  # Radii; 0 hides it.
     follow_points: bool = True
+    # In osu! pixels. The lab skin shows a small dot in an empty field.
+    spinner_dot: float = 8.0
+    disc: float = 0.0
+    disc_shade: int = 60
 
 
 @dataclass(frozen=True)
@@ -127,6 +131,9 @@ def _skin(rng: np.random.Generator) -> Skin:
         lights=rng.random() < 0.8,
         follow_circle=(rng.random() < 0.75) * rng.uniform(1.4, 2.4),
         follow_points=rng.random() < 0.7,
+        spinner_dot=float(rng.choice([8.0, rng.uniform(5, 24)])),
+        disc=(rng.random() < 0.4) * rng.uniform(50, 200),
+        disc_shade=int(rng.integers(20, 200)),
     )
 
 

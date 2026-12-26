@@ -2,7 +2,13 @@ import numpy as np
 import pytest
 
 from osu_vision.control.command import Command
-from osu_vision.datasets.beatmap import CIRCLE, SLIDER, Chart, HitObject
+from osu_vision.datasets.beatmap import (
+    CIRCLE,
+    SLIDER,
+    SPINNER,
+    Chart,
+    HitObject,
+)
 from osu_vision.datasets.style import lab_style
 from osu_vision.evaluation.exam import Case, Rig, Table
 from osu_vision.evaluation.game import GREAT, MISS, OK, WAITING, Game
@@ -70,6 +76,39 @@ def test_sliders_must_be_held():
         let_go.act(now, Command(px, py, False, 0))
     assert held.report()["slider_held"] > 0.98
     assert let_go.report()["sliders_dropped"] == 1
+
+
+def spin(turns_per_minute, *, back_and_forth=False, speed=1.0):
+    """What a spinner of three seconds on the clock of the player is worth."""
+    spinner = HitObject(SPINNER, 256, 192, 1000, 4000, True)
+    chart = Chart("t", 4, 9, 5, [spinner], clock_rate=speed)
+    rng = np.random.default_rng(0)
+    game = Game(chart, lab_style(rng, chart), rng)
+    for now in range(990, 4010):
+        angle = 2 * np.pi * turns_per_minute * now / 60_000
+        if back_and_forth:  # Half a turn there, half a turn back.
+            angle = np.pi * abs((angle / np.pi) % 2 - 1)
+        spot = 256 + 60 * np.cos(angle), 192 + 60 * np.sin(angle)
+        game.act(now, Command(*game.style.to_pixels(spot), True, 0))
+    return game.report()
+
+
+def test_spinners_are_worth_what_was_turned():
+    # OD 5 asks for 150 turns per minute: 7 whole ones in three seconds.
+    assert spin(160)["great"] == 1
+    assert spin(130)["ok"] == 1
+    assert spin(110)["meh"] == 1
+    assert spin(80)["miss"] == 1
+    assert spin(80)["accuracy"] == 0
+
+
+def test_only_whole_turns_count_on_a_spinner():
+    assert spin(400, back_and_forth=True)["miss"] == 1
+
+
+def test_a_faster_song_asks_for_the_same_turns_per_minute():
+    assert spin(160, speed=1.5)["great"] == 1
+    assert spin(80, speed=1.5)["miss"] == 1
 
 
 def test_every_exam_is_the_same_for_everyone(tmp_path):

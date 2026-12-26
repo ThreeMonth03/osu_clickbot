@@ -42,9 +42,10 @@ TRAINED_SHARE = {
     "fhd_4dim_HR": 0.4,
 }
 WORST_CURSOR_ERROR_PX = 2.5
-# Approach circles correct the cursor match by 4.5 to 6.6 ms at AR9 and up.
-# HD hides them and FL most of them, so their recordings get this much.
-UNSEEN_CORRECTION_MS = 6.0
+# Approach circles correct the cursor match by -2.1 to -5.1 ms at AR9 and up:
+# the cursor of Auto is close to a note before it is due. HD hides the circles
+# and FL most of them, so their recordings, at AR9, get this much.
+UNSEEN_CORRECTION_MS = -5.0
 
 
 def calibration_chart() -> Chart:
@@ -121,10 +122,11 @@ def converge(frames, times, chart: Chart, unseen=False) -> tuple[float, dict]:
     # The cursor rests on finished objects, so the coarse match can be off by
     # tens of ms; approach circles must then converge on one answer.
     offset, step, rings = coarse, np.inf, 0
-    for _ in range(6):
+    for _ in range(15):
         previous = offset
-        offset, rings = refine_with_approach(frames, times, chart, previous)
-        step = abs(offset - previous)
+        found, rings = refine_with_approach(frames, times, chart, previous)
+        step = abs(found - previous)
+        offset = (previous + found) / 2  # Whole steps can go back and forth.
         if step < 1:
             break
     if error > WORST_CURSOR_ERROR_PX or step >= 1 or rings < 100:

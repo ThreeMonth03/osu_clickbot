@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from osu_vision.frame import HEIGHT, WIDTH
+from osu_vision.frame import HEIGHT, WIDTH, ring_radius
 from osu_vision.perception.reading import BIAS_KNOTS, Detection
 from osu_vision.perception.rings import (
     ANGLES,
@@ -11,16 +11,13 @@ from osu_vision.perception.rings import (
     RING,
     RingEye,
     bin_at,
+    faded_radius,
     listed,
     radius_at,
     unroll,
 )
 
 RADIUS = 16.0
-
-
-def ring_radius(approach):
-    return 1 + 2.84 * approach
 
 
 def ring_image(*rings, radius=RADIUS):
@@ -162,7 +159,7 @@ class FadedStack(Reader):
     def __call__(self, pictures):
         odds = np.full((len(pictures), 3, RADII), -6.0)
         for approach in (0.5, 0.75, 0.95):  # The last one is too faint.
-            odds[:, FADED, round(bin_at(ring_radius(approach)))] = 5.0
+            odds[:, FADED, round(bin_at(faded_radius(approach)))] = 5.0
         odds[:, RING, round(bin_at(ring_radius(0.2)))] = 5.0
         return odds
 

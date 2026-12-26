@@ -8,7 +8,7 @@ decides which phrases are likely. The same seed always gives the same chart.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -23,6 +23,7 @@ from osu_vision.datasets.beatmap import (
 
 FIELD = np.array([512.0, 384.0])
 MARGIN = 24.0
+SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
 
 
 @dataclass(frozen=True)
@@ -273,3 +274,20 @@ def practice_chart(
         writer.objects,
         beat_ms=writer.beat_ms,
     )
+
+
+def with_spinner(chart: Chart, rng: np.random.Generator) -> Chart:
+    """Put a spinner somewhere in a chart, instead of the notes there."""
+    first, last = chart.objects[0].start_ms, chart.objects[-1].end_ms
+    start = float(rng.uniform(first, last))
+    end = start + float(np.exp(rng.uniform(*np.log(SPINNER_MS))))
+    spinner = HitObject(SPINNER, 256, 192, start, end, True)
+    # A note may come right after the end, or a beat later.
+    until = end + rng.uniform(20, 500)
+    others = [
+        obj
+        for obj in chart.objects
+        if obj.end_ms < start - 100 or obj.start_ms > until
+    ]
+    order = sorted([*others, spinner], key=lambda obj: obj.start_ms)
+    return replace(chart, objects=order)

@@ -2,7 +2,7 @@ import numpy as np
 import torch
 
 from osu_vision.datasets.labels import Labels
-from osu_vision.frame import HEIGHT, WIDTH
+from osu_vision.frame import HEIGHT, WIDTH, ring_radius
 from osu_vision.perception.reading import Detection
 from osu_vision.perception.ring_network import RingNetwork, TorchRings
 from osu_vision.perception.rings import (
@@ -13,6 +13,7 @@ from osu_vision.perception.rings import (
     RING,
     RingEye,
     bin_at,
+    faded_radius,
 )
 from osu_vision.training import checkpoint
 from osu_vision.training.loop import Pace, batch_of, run
@@ -32,8 +33,9 @@ SETTINGS = Settings(chunks=4, batches=2, device="cpu")
 
 
 def ring_bin(note, assumed=16.0):
-    size = note.radius * (1 + 2.84 * note.approach) / assumed
-    return round(bin_at(size))
+    if note.hidden:  # Whatever the size: there is no ring to measure.
+        return round(bin_at(faded_radius(note.approach)))
+    return round(bin_at(note.radius * ring_radius(note.approach) / assumed))
 
 
 def test_notes_come_back_out_of_the_labels_even_from_a_stack():
@@ -83,7 +85,7 @@ def test_with_hidden_the_stacked_notes_are_wanted_as_faded_ones():
     assert weight[RING].all()
     for note in notes:  # There is no ring that a wrong size could move.
         assert wanted[FADED, ring_bin(note)] > 0.9
-    far = round(bin_at(1 + 2.84 * 0.95))
+    far = round(bin_at(faded_radius(0.95)))
     assert weight[FADED, far] == 0  # The next note may be fading in.
     _, weight = answer((101, 81), notes, assumed=17, faint=False)
     assert weight[FADED, far] == 1  # And here it may not be made up.
@@ -98,7 +100,7 @@ def test_labels_say_where_a_note_is_too_faint():
     pixels = np.zeros((1, HEIGHT, WIDTH, 9), np.uint8)
     clip = pixels, [labels.target], [labels.weight]
     _, _, weight = examples(*clip, np.random.default_rng(0))
-    far = round(bin_at(1 + 2.84 * 0.95))
+    far = round(bin_at(faded_radius(0.95)))
     assert sorted(weight[:2, FADED, far]) == [0, 1]
 
 
@@ -134,7 +136,7 @@ class Flattening(RingNetwork):
     def __init__(self, truth):
         super().__init__()
         readings = 0.62 + 0.8 * (np.asarray(truth) - 0.62)
-        gaps = np.arange(RADII) - bin_at(1 + 2.84 * readings)[:, None]
+        gaps = np.arange(RADII) - bin_at(faded_radius(readings))[:, None]
         odds = np.full((len(truth), 3, RADII), -9.0, np.float32)
         odds[:, FADED] = np.maximum(4 - gaps**2, -9)
         self.answers = torch.from_numpy(odds)

@@ -1,9 +1,20 @@
 import numpy as np
 import pytest
 
-from osu_vision.datasets.beatmap import CIRCLE, SLIDER, Chart, HitObject
+from osu_vision.datasets.beatmap import (
+    CIRCLE,
+    SLIDER,
+    SPINNER,
+    Chart,
+    HitObject,
+)
 from osu_vision.datasets.clips import sample_clips
-from osu_vision.datasets.patterns import FAMILIES, HARD, practice_chart
+from osu_vision.datasets.patterns import (
+    FAMILIES,
+    HARD,
+    practice_chart,
+    with_spinner,
+)
 from osu_vision.datasets.stacking import stack_heights, stacked
 from osu_vision.frame import HEAD, HEIGHT, WIDTH
 
@@ -77,7 +88,7 @@ def test_notes_far_apart_in_time_do_not_stack():
 
 
 def test_clips_join_three_frames_and_mostly_show_targets():
-    clips = sample_clips([], 30, np.random.default_rng(1))
+    clips = list(sample_clips([], 30, np.random.default_rng(1)))
     assert {clip.pixels.shape for clip in clips} == {(HEIGHT, WIDTH, 9)}
     with_targets = [(c.labels.target[HEAD] == 1).any() for c in clips]
     assert np.mean(with_targets) > 0.6
@@ -86,3 +97,17 @@ def test_clips_join_three_frames_and_mostly_show_targets():
         for clip in clips
     ]
     assert np.mean(moved) > 0.8
+
+
+def test_a_spinner_takes_the_place_of_the_notes_there():
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        chart = with_spinner(practice_chart("stream", rng, 8), rng)
+        times = [obj.start_ms for obj in chart.objects]
+        assert times == sorted(times)
+        spinner = next(obj for obj in chart.objects if obj.kind == SPINNER)
+        others = [obj for obj in chart.objects if obj.kind != SPINNER]
+        assert all(
+            obj.end_ms < spinner.start_ms or obj.start_ms > spinner.end_ms
+            for obj in others
+        )

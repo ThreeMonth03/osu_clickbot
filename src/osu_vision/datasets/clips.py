@@ -6,12 +6,14 @@ charts, some from the real charts that training may read.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from itertools import islice
 
 import numpy as np
 
 from osu_vision.datasets import drawing
-from osu_vision.datasets.beatmap import CIRCLE, Chart
+from osu_vision.datasets.beatmap import CIRCLE, SPINNER, Chart
 from osu_vision.datasets.interface import Interface, render_menu
 from osu_vision.datasets.labels import Labels
 from osu_vision.datasets.mods import SPEEDS, at_speed
@@ -19,6 +21,7 @@ from osu_vision.datasets.patterns import (
     EASY,
     HARD,
     practice_chart,
+    with_spinner,
 )
 from osu_vision.datasets.scene import (
     Painter,
@@ -33,6 +36,7 @@ from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 MENU_SHARE, REAL_CHART_SHARE = 0.06, 0.4
 LIGHT_SHARE, LIGHT_RADIUS = 0.12, (74.0, 135.0)  # The FL mod.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
+SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
     "jump": 0.1,
@@ -119,6 +123,8 @@ def sample_chart(
         )
         level = HARD if hard else EASY
         chart = practice_chart(family, rng, SECONDS_PER_CHART, level)
+    if rng.random() < SPINNER_SHARE:
+        chart = with_spinner(chart, rng)
     return stacked(fit_chart(chart, style))
 
 
@@ -140,6 +146,10 @@ def _moment(timeline: Timeline, style: Style, rng) -> float:
     objects = timeline.chart.objects
     if rng.random() < BREAK_SHARE:
         return objects[-1].end_ms + rng.uniform(150, 900)
+    spinners = [obj for obj in objects if obj.kind == SPINNER]
+    if spinners and rng.random() < 0.5:
+        anchor = spinners[rng.integers(len(spinners))]
+        return rng.uniform(anchor.start_ms - 150, anchor.end_ms + 150)
     anchor = objects[rng.integers(len(objects))]
     if rng.random() < 0.25 and anchor.kind != CIRCLE:
         return rng.uniform(anchor.start_ms, anchor.end_ms)
@@ -175,15 +185,20 @@ def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
 
 def sample_clips(
     charts: list[Chart], count: int, rng: np.random.Generator
-) -> list[Clip]:
-    clips: list[Clip] = []
-    while len(clips) < count:
+) -> Iterator[Clip]:
+    """One after the other, since many of them together are large."""
+    return islice(_endless_clips(charts, rng), count)
+
+
+def _endless_clips(
+    charts: list[Chart], rng: np.random.Generator
+) -> Iterator[Clip]:
+    while True:
         if rng.random() < MENU_SHARE:
-            clips += [menu_clip(rng) for _ in range(MOMENTS_PER_CHART)]
+            for _ in range(MOMENTS_PER_CHART):
+                yield menu_clip(rng)
             continue
         style = sample_style(rng)
         timeline = Timeline(sample_chart(charts, style, rng))
-        clips += [
-            chart_clip(timeline, style, rng) for _ in range(MOMENTS_PER_CHART)
-        ]
-    return clips[:count]
+        for _ in range(MOMENTS_PER_CHART):
+            yield chart_clip(timeline, style, rng)
