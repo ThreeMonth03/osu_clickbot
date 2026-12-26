@@ -33,6 +33,7 @@ from osu_vision.perception.ring_network import (
     LINES,
     RingNetwork,
     TorchRings,
+    load_rings,
     save_rings,
 )
 from osu_vision.perception.rings import (
@@ -96,6 +97,7 @@ class Settings:
     real_per_chunk: int = 240  # Recorded notes.
     workers: int = 18
     learning_rate: float = 3e-3
+    start_from: str = ""  # A trained network to improve, or a fresh start.
     device: str = "cuda"
 
 
@@ -305,8 +307,12 @@ class Trainer(Learner):
         kept = asdict(settings)
         for name in ("workers", "device"):
             del kept[name]
+        if settings.start_from:
+            model = load_rings(settings.start_from, settings.device)
+        else:
+            model = RingNetwork().to(settings.device)
         super().__init__(
-            RingNetwork().to(settings.device),
+            model,
             ring_loss,
             settings.chunks * settings.batches,
             settings.learning_rate,

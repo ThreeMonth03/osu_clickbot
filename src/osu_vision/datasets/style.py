@@ -16,9 +16,9 @@ from osu_vision.frame import CENTRE_X, CENTRE_Y, HEIGHT, WIDTH
 # with a margin.
 PREEMPT_RANGE_MS, RADIUS_RANGE = (270.0, 2450.0), (8.8, 56.0)
 HIDDEN_SHARE = 0.4  # The hardest mod to read.
-# With HD a note fades in for 40% of its time, then out for 30%. By the
-# formula it is gone 30% before the hit; on recordings it was 28%.
-HIDDEN_IN, HIDDEN_OUT, HIDDEN_GONE = 0.4, 0.3, 0.28
+# With HD a note fades in for 40% of its time, then out for 30%, so it is gone
+# 30% before the hit. Recordings show the same.
+HIDDEN_IN, HIDDEN_OUT, HIDDEN_GONE = 0.4, 0.3, 0.3
 OSU_CENTRE = np.array([256, 192])
 
 

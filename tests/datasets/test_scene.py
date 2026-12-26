@@ -50,3 +50,13 @@ def test_with_hidden_a_spinner_shows_no_ring():
     spinner = HitObject(SPINNER, 256, 192, 0, 2000, True)
     line, _ = brightness_to_the_right(spinner, 500, hidden=True)
     assert outermost(line) < 8
+
+
+def test_hidden_notes_fade_by_the_rules_of_the_game():
+    chart = Chart("t", 4, 9, 5, [HitObject(CIRCLE, 256, 192, 1000, 1000)])
+    style = lab_style(np.random.default_rng(0), chart)
+    shown = [
+        style.alpha_of(left * style.preempt, hidden=True)
+        for left in (1.0, 0.8, 0.6, 0.45, 0.3, 0.1)
+    ]
+    assert shown == pytest.approx([0, 0.5, 1, 0.5, 0, 0])
